@@ -3686,3 +3686,203 @@ body.list-mode:not(:has(#hiddenLink:not(.hidden))) .view-corner { right: 16px; }
 /* Próxima versión: sincronizar entre PCs */
 #syncDirTxt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sync-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; flex-shrink: 0; }
+
+/* Próxima versión: vista previa en movimiento y portadas con relieve */
+.card-preview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; pointer-events: none; opacity: 0; transition: opacity .25s ease; background: #000; }
+.card-preview.on { opacity: 1; }
+.grid.details-view .card .card-preview { bottom: 50px; height: auto; }
+.card.previewing .card-logo { opacity: 0; transition: opacity .25s; }
+.card.tilting { transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-4px) scale(1.01); transition: transform .12s ease-out, box-shadow .15s; }
+.card-holo { position: absolute; inset: 0; z-index: 4; pointer-events: none; border-radius: inherit; mix-blend-mode: soft-light; opacity: 0; transition: opacity .2s;
+  background: radial-gradient(circle at var(--mx, 50%) var(--my, 50%), rgba(255,255,255,.34), rgba(255,255,255,.07) 38%, rgba(0,0,0,.1) 85%); }
+.card.tilting > .card-holo { opacity: 1; }
+.grid.list-view .card-holo { display: none; }
+@media (prefers-reduced-motion: reduce) { .card.tilting { transform: translateY(-4px); } .card-holo { display: none; } }
+.card-preview { border-radius: 12px; }
+.grid.details-view .card.tilting { transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-4px) scale(1.01); }
+.grid.details-view .card.tilting > div:first-child { transform: none; }
+.grid.details-view .card-holo { bottom: 50px; }
+
+/* Próxima versión: barra lateral compacta (solo iconos).
+   Se pliega como un cajón: el contenido no cambia de sitio ni de tamaño, solo se recorta por el borde y los textos se
+   desvanecen. Así, al abrirla o cerrarla (también a mitad de un arrastre), los iconos se quedan quietos y nada salta. */
+.sidebar { transition: width .24s cubic-bezier(.2,.8,.2,1); }
+body.side-resizing .sidebar { transition: none; }                            /* arrastrando: sigue al ratón… */
+body.side-resizing .sidebar.side-snap { transition: width .24s cubic-bezier(.2,.8,.2,1); } /* …salvo al pasar de una forma a otra */
+.sidebar.mini { width: 68px; }
+.sidebar.mini .side-resizer { width: 9px; } /* un poco más ancho: es la forma de volver a abrirla */
+/* los textos: sin saltos de línea (se recortan) y con fundido; al abrir aparecen un poco después de que crezca el ancho */
+.sidebar .filter, .sidebar .gitem, .sidebar .nav-title, .sidebar .now-pill, #openTheme, #addLocal { white-space: nowrap; }
+.sidebar .filter, .sidebar .gitem, .sidebar .now-pill, #openTheme, #addLocal { max-width: 100%; overflow: hidden; transition: max-width .24s cubic-bezier(.2,.8,.2,1), margin .24s cubic-bezier(.2,.8,.2,1), padding .24s cubic-bezier(.2,.8,.2,1), color .2s ease .1s, background-color .15s; }
+.sidebar .count, .sidebar .gname, .sidebar .gsrc, .sidebar .nav-title, .sidebar .brand-tag, .sidebar .np-t, .sidebar .np-x, .sidebar .sec-chev, .sidebar .list-empty { transition: opacity .2s ease .1s, color .2s ease .1s; }
+.sidebar.mini .filter, .sidebar.mini .gitem, .sidebar.mini .now-pill, .sidebar.mini #openTheme, .sidebar.mini #addLocal { max-width: 40px; color: transparent; transition: max-width .24s cubic-bezier(.2,.8,.2,1), margin .24s cubic-bezier(.2,.8,.2,1), padding .24s cubic-bezier(.2,.8,.2,1), color .08s ease, background-color .15s; }
+.sidebar.mini .count, .sidebar.mini .gname, .sidebar.mini .gsrc, .sidebar.mini .gplay, .sidebar.mini .brand-tag, .sidebar.mini .np-t, .sidebar.mini .np-x, .sidebar.mini .sec-chev, .sidebar.mini .list-empty { opacity: 0; transition: opacity .08s ease, color .08s ease; pointer-events: none; }
+.sidebar.mini nav, .sidebar.mini .game-list { overflow-x: hidden; scrollbar-width: none; }
+/* títulos de sección: en la compacta, una línea fina en su mismo sitio (misma altura: nada se mueve) */
+.sidebar.mini .nav-title { color: transparent; max-width: 40px; margin-left: 0; margin-right: 0; pointer-events: none;
+  background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat; transition: color .08s ease; }
+/* la marca: el texto se encoge hasta desaparecer y queda el mando (su tamaño ya sigue al ancho de la barra) */
+.brand-name { display: inline-block; max-width: 12em; overflow: hidden; transition: max-width .24s cubic-bezier(.2,.8,.2,1), opacity .2s ease .1s; }
+.sidebar.mini .brand-name { max-width: 0; opacity: 0; transition: max-width .24s cubic-bezier(.2,.8,.2,1), opacity .08s ease; }
+/* botones de abajo: icono a la izquierda en la compacta; «＋» propio porque el texto queda transparente */
+.sidebar.mini #addLocal { text-align: left; padding-left: 11px; padding-right: 0; }
+#addLocal { position: relative; }
+#addLocal::before { content: '＋'; position: absolute; left: 0; width: 40px; top: 50%; transform: translateY(-50%); text-align: center; font-size: 18px; line-height: 1; color: var(--on-accent, #fff); opacity: 0; transition: opacity .08s; pointer-events: none; }
+.sidebar.mini #addLocal::before { opacity: 1; transition: opacity .2s ease .1s; }
+/* iconos de la barra compacta, del tamaño de antes (crecen y encogen con la animación; las filas mantienen su altura) */
+.sidebar .filter .ic, .sidebar .filter svg, .sidebar .gicon, #openTheme .ic { transition: width .24s cubic-bezier(.2,.8,.2,1), height .24s cubic-bezier(.2,.8,.2,1), font-size .24s cubic-bezier(.2,.8,.2,1), margin .24s cubic-bezier(.2,.8,.2,1); }
+.sidebar.mini .filter .ic, .sidebar.mini .filter svg { width: 20px; height: 20px; }
+.sidebar.mini .filter { padding-left: 10px; }
+.sidebar.mini .gitem { padding: 2px 4px; gap: 10px; }
+.sidebar.mini .gicon { width: 32px; height: 32px; }
+.sidebar.mini #openTheme .ic { width: 20px; height: 20px; }
+.sidebar .filter, .sidebar .gitem, .sidebar .src-row, .sidebar .now-pill, #openTheme, #addLocal { flex-shrink: 0; } /* el recorte (overflow) no debe dejar que las filas se aplasten: si no caben, la lista se desplaza */
+/* como antes: el recuadro de cada botón y juego ocupa casi todo el ancho de la barra compacta (52 px) y los iconos de las
+   bibliotecas van a 20 px sin deformarse (su contenedor medía 15). El margen y el relleno se compensan: el icono no se mueve */
+.sidebar.mini .filter { max-width: 52px; margin-left: -6px; padding-left: 16px; }
+.sidebar.mini .gitem { max-width: 52px; margin-left: -6px; padding-left: 10px; }
+.sidebar .filter .sicon { transition: width .24s cubic-bezier(.2,.8,.2,1), height .24s cubic-bezier(.2,.8,.2,1); }
+.sidebar.mini .filter .sicon { width: 20px !important; height: 20px !important; }
+.sidebar.mini .filter .sicon svg { width: 20px; height: 20px; }
+.sidebar.mini nav { margin-left: -6px; margin-right: -6px; padding-left: 6px; padding-right: 6px; } /* sitio para el recuadro de 52 px sin que se recorte (el contenido no se mueve) */
+.sidebar.mini .filter, .sidebar.mini .gitem { margin-right: -6px; }
+.sidebar.mini #openTheme, .sidebar.mini #addLocal { max-width: 52px; margin-left: -6px; margin-right: -6px; padding-left: 16px; }
+.sidebar.mini #addLocal::before { width: 52px; }
+/* sin saltos al abrir o cerrar la barra (medido fotograma a fotograma):
+   - el mando de arriba ya no anima su tamaño: sigue al ancho de la barra con un mínimo de 30 px, así solo crece, sin encoger antes;
+   - el hueco entre el mando y «Comptus» es un margen que se anima (antes aparecía de golpe);
+   - las filas y el botón de Configuración miden lo mismo en las dos formas (antes variaban unas décimas, que se iban sumando). */
+.brand { gap: 0; }
+.brand .ic { font-size: clamp(32.7px, var(--brand-fs, 14.8cqw), 72px); } /* mismo tamaño abierta y compacta (a 250 px de ancho ya mide esto): no cambia durante la animación */
+.brand-name { margin-left: .3em; transition: max-width .24s cubic-bezier(.2,.8,.2,1), margin .24s cubic-bezier(.2,.8,.2,1), opacity .2s ease .1s; }
+.sidebar.mini .brand-name { margin-left: 0; transition: max-width .24s cubic-bezier(.2,.8,.2,1), margin .24s cubic-bezier(.2,.8,.2,1), opacity .08s ease; }
+.sidebar .filter { height: 34px; }
+#openTheme { height: 40px; }
+/* Configuración: icono a la izquierda y el texto a su lado, como el resto de la barra; así el icono no se desliza al abrir o cerrar */
+#openTheme { text-align: left; padding-left: 16px; }
+.sidebar.mini #openTheme { padding-left: 16px; padding-right: 0; }
+
+/* Próxima versión: ventana sin el marco de Windows. Se arrastra desde el menú superior y el logo de la barra lateral
+   (doble clic: maximizar); lo que se pulsa no arrastra. Lo que se abre por encima (ventanas, menús, lector, modo consola…)
+   tampoco: en Windows la zona de arrastre manda aunque haya algo encima, así que se excluye a mano. */
+body.frameless .top-nav, body.frameless .sidebar .brand, body.frameless .sidebar .brand-tag { -webkit-app-region: drag; }
+body.frameless .top-nav button, body.frameless .top-nav a, body.frameless .top-nav input, body.frameless .top-nav select, body.frameless .top-item, body.frameless .top-profile,
+body.frameless .modal, body.frameless .lightbox, body.frameless .ctx-menu, body.frameless #couch, body.frameless .cc-splash, body.frameless .nr-back, body.frameless .coll-drop,
+body.frameless .side-resizer, body.frameless .toast, body.frameless .sel-bar { -webkit-app-region: no-drag; }
+.win-ctl { display: flex; align-items: center; gap: 4px; margin-left: 6px; padding-left: 10px; border-left: 1px solid var(--border); }
+.win-ctl .wc { width: 38px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; border: 1px solid transparent;
+  background: none; color: color-mix(in srgb, var(--text) 80%, transparent); cursor: pointer; transition: background-color .12s, color .12s, border-color .12s; }
+.win-ctl .wc svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.15; shape-rendering: geometricPrecision; overflow: visible; }
+.win-ctl .wc:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); border-color: var(--border); }
+.win-ctl .wc-close:hover { background: #e81123; border-color: #e81123; color: #fff; }
+.win-ctl .wc:active { transform: translateY(1px); }
+/* como en Steam: campana, perfil y botones de la ventana arriba del todo, pegados a la esquina; los apartados siguen en su sitio */
+body.frameless .top-right { align-self: start; margin-top: -10px; margin-right: -24px; gap: 8px; }
+body.frameless .top-nav #bellBtn { width: 30px; height: 26px; margin-top: 4px; border-radius: 6px; }
+body.frameless .top-nav #bellBtn .ic { width: 16px; height: 16px; }
+body.frameless .top-profile { margin-top: 4px; height: 26px; padding: 2px 8px 2px 2px; font-size: 13px; }
+body.frameless .top-profile img { width: 22px; height: 22px; }
+body.frameless .win-ctl { align-self: start; gap: 0; margin-left: 2px; padding-left: 0; border-left: 0; }
+body.frameless .win-ctl .wc { width: 46px; height: 34px; border-radius: 0; border: 0; }
+body.frameless .win-ctl .wc:hover { border: 0; }
+body.frameless .win-ctl .wc-close:hover { background: #e81123; }
+#topNav.nav-left { column-gap: var(--nav-gap, 32px); } /* los apartados no llegan hasta la campana: queda el mismo aire que al ir centrados */
+/* los apartados un poco más abajo, separados de la fila de campana, perfil y botones de la ventana (que siguen pegados arriba) */
+body.frameless .top-nav { padding-top: 20px; }
+body.frameless .top-right { margin-top: -20px; }
+@media (max-width: 820px) { body.frameless .top-right { margin-right: -16px; } } /* ahí el menú tiene 16 px de margen lateral (no 24): los botones siguen pegados al borde sin salirse */
+
+/* Próxima versión: aro de progreso de logros, debajo de la estrella de favorito */
+.ach-ring { position: absolute; top: 42px; right: 6px; z-index: 3; width: 30px; height: 30px; border-radius: 50%; background: rgba(0,0,0,.62);
+  display: flex; align-items: center; justify-content: center; pointer-events: auto; }
+.ach-ring svg { position: absolute; inset: 1px; width: 28px; height: 28px; transform: rotate(-90deg); }
+.ach-ring circle { fill: none; stroke-width: 3.4; }
+.ach-ring .t { stroke: rgba(255,255,255,.18); }
+.ach-ring .v { stroke: var(--accent); stroke-linecap: round; filter: drop-shadow(0 0 2px color-mix(in srgb, var(--accent) 70%, transparent)); }
+.ach-ring b { position: relative; font-size: 10px; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.grid.list-view .ach-ring { display: none; }
+.grid.details-view .ach-ring { top: 42px; }
+
+/* Próxima versión: movimiento lento («Ken Burns») de las imágenes de fondo y del banner de cada juego.
+   Acercamiento muy lento con un leve desplazamiento, ida y vuelta (48 s el ciclo). Solo transformaciones (lo hace la gráfica);
+   se pausa con todo lo demás (ventana oculta o juego abierto: html.app-idle) y con «reducir movimiento» de Windows. */
+@keyframes kenBurns { 0% { transform: scale(var(--hz, 1)) translate(0, 0); } 50% { transform: scale(calc(var(--kb-s) * var(--hz, 1))) translate(var(--kb-x), var(--kb-y)); } 100% { transform: scale(var(--hz, 1)) translate(0, 0); } } /* --hz: zoom del encuadre del banner (1 en el fondo general) */
+body.kb-soft { --kb-s: 1.06; --kb-x: -1.2%; --kb-y: -.8%; }
+body.kb-strong { --kb-s: 1.12; --kb-x: -2.4%; --kb-y: -1.6%; }
+body:is(.kb-soft, .kb-strong) main.has-bg:not(.bg-vid) .bg-layer:not(.wide) { animation: kenBurns 48s ease-in-out infinite; will-change: transform; }
+/* banner de la ficha: la imagen va en su propia capa, debajo del degradado, recortada al banner */
+.hero { isolation: isolate; }
+.hero-art { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background-image: inherit; background-size: inherit; background-position: inherit; }
+.hero-art > i { position: absolute; inset: 0; background-image: inherit; background-size: cover; background-position: var(--hx, 50%) var(--hy, 0%); transform: scale(var(--hz, 1)); transform-origin: var(--hx, 50%) var(--hy, 0%); } /* encuadre elegido para el banner (punto y zoom desde ese punto); sin elegir, centrado arriba como siempre */
+body:is(.kb-soft, .kb-strong) .hero-art > i { animation: kenBurns 48s ease-in-out infinite; animation-delay: -12s; will-change: transform; }
+@media (prefers-reduced-motion: reduce) { body .bg-layer, body .hero-art > i { animation: none !important; } }
+
+/* Próxima versión: tipografía de la interfaz (Configuración > Apariencia). Fuentes libres (OFL) incluidas en renderer/fonts,
+   solo con los caracteres latinos (cubren el español). Algunas se ajustan de tamaño para que ocupen lo mismo que Segoe UI. */
+@font-face { font-family: 'Inter'; src: url('fonts/inter.woff2') format('woff2'); font-weight: 300 800; font-display: swap; }
+@font-face { font-family: 'Montserrat'; src: url('fonts/montserrat.woff2') format('woff2'); font-weight: 300 800; font-display: swap; size-adjust: 95%; }
+@font-face { font-family: 'Nunito'; src: url('fonts/nunito.woff2') format('woff2'); font-weight: 300 800; font-display: swap; }
+@font-face { font-family: 'Exo 2'; src: url('fonts/exo2.woff2') format('woff2'); font-weight: 300 800; font-display: swap; }
+@font-face { font-family: 'Rajdhani'; src: url('fonts/rajdhani-400.woff2') format('woff2'); font-weight: 400; font-display: swap; size-adjust: 112%; }
+@font-face { font-family: 'Rajdhani'; src: url('fonts/rajdhani-500.woff2') format('woff2'); font-weight: 500; font-display: swap; size-adjust: 112%; }
+@font-face { font-family: 'Rajdhani'; src: url('fonts/rajdhani-600.woff2') format('woff2'); font-weight: 600; font-display: swap; size-adjust: 112%; }
+@font-face { font-family: 'Rajdhani'; src: url('fonts/rajdhani-700.woff2') format('woff2'); font-weight: 700 900; font-display: swap; size-adjust: 112%; }
+@font-face { font-family: 'Chakra Petch'; src: url('fonts/chakrapetch-400.woff2') format('woff2'); font-weight: 300 400; font-display: swap; }
+@font-face { font-family: 'Chakra Petch'; src: url('fonts/chakrapetch-500.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Chakra Petch'; src: url('fonts/chakrapetch-600.woff2') format('woff2'); font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Chakra Petch'; src: url('fonts/chakrapetch-700.woff2') format('woff2'); font-weight: 700 900; font-display: swap; }
+@font-face { font-family: 'Space Grotesk'; src: url('fonts/spacegrotesk.woff2') format('woff2'); font-weight: 300 700; font-display: swap; }
+@font-face { font-family: 'Quicksand'; src: url('fonts/quicksand.woff2') format('woff2'); font-weight: 300 700; font-display: swap; }
+@font-face { font-family: 'Oxanium'; src: url('fonts/oxanium.woff2') format('woff2'); font-weight: 300 800; font-display: swap; }
+@font-face { font-family: 'Orbitron'; src: url('fonts/orbitron.woff2') format('woff2'); font-weight: 400 900; font-display: swap; size-adjust: 84%; }
+/* estilos distintos (serif, condensadas, monoespaciadas, retro…); el tamaño se ajusta para que ocupen como Segoe UI */
+@font-face { font-family: 'Cinzel'; src: url('fonts/cinzel.woff2') format('woff2'); font-weight: 400 900; font-display: swap; size-adjust: 90%; }
+@font-face { font-family: 'Lora'; src: url('fonts/lora.woff2') format('woff2'); font-weight: 400 700; font-display: swap; }
+@font-face { font-family: 'Zilla Slab'; src: url('fonts/zillaslab-400.woff2') format('woff2'); font-weight: 300 400; font-display: swap; size-adjust: 106%; }
+@font-face { font-family: 'Zilla Slab'; src: url('fonts/zillaslab-500.woff2') format('woff2'); font-weight: 500; font-display: swap; size-adjust: 106%; }
+@font-face { font-family: 'Zilla Slab'; src: url('fonts/zillaslab-600.woff2') format('woff2'); font-weight: 600; font-display: swap; size-adjust: 106%; }
+@font-face { font-family: 'Zilla Slab'; src: url('fonts/zillaslab-700.woff2') format('woff2'); font-weight: 700 900; font-display: swap; size-adjust: 106%; }
+@font-face { font-family: 'JetBrains Mono'; src: url('fonts/jetbrainsmono.woff2') format('woff2'); font-weight: 300 800; font-display: swap; size-adjust: 90%; }
+@font-face { font-family: 'VT323'; src: url('fonts/vt323.woff2') format('woff2'); font-weight: 100 900; font-display: swap; size-adjust: 135%; }
+@font-face { font-family: 'Pixelify Sans'; src: url('fonts/pixelifysans.woff2') format('woff2'); font-weight: 400 700; font-display: swap; size-adjust: 96%; }
+@font-face { font-family: 'Teko'; src: url('fonts/teko.woff2') format('woff2'); font-weight: 300 700; font-display: swap; size-adjust: 128%; }
+@font-face { font-family: 'Oswald'; src: url('fonts/oswald.woff2') format('woff2'); font-weight: 300 700; font-display: swap; size-adjust: 104%; }
+@font-face { font-family: 'Fredoka'; src: url('fonts/fredoka.woff2') format('woff2'); font-weight: 300 700; font-display: swap; }
+@font-face { font-family: 'Comic Neue'; src: url('fonts/comicneue-300.woff2') format('woff2'); font-weight: 300; font-display: swap; size-adjust: 106%; }
+@font-face { font-family: 'Comic Neue'; src: url('fonts/comicneue-400.woff2') format('woff2'); font-weight: 400 600; font-display: swap; size-adjust: 106%; }
+@font-face { font-family: 'Comic Neue'; src: url('fonts/comicneue-700.woff2') format('woff2'); font-weight: 700 900; font-display: swap; size-adjust: 106%; }
+@font-face { font-family: 'Special Elite'; src: url('fonts/specialelite.woff2') format('woff2'); font-weight: 100 900; font-display: swap; size-adjust: 96%; }
+body { font-family: var(--ui-font, "Segoe UI", system-ui, sans-serif); }
+.font-preview { margin: 6px 0 4px; padding: 10px 12px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border); font-size: 15px; line-height: 1.5; }
+.font-preview b { display: block; font-size: 18px; font-weight: 700; }
+.font-preview span { color: var(--muted); }
+/* Pestaña para encoger / abrir la barra lateral, a media altura sobre su borde (sigue al borde al cambiar de ancho) */
+.side-rail { position: relative; flex: none; width: 0; z-index: 6; }
+.side-tab { position: absolute; top: 50%; left: -11px; transform: translateY(-50%); width: 22px; height: 52px; padding: 0; display: flex; align-items: center; justify-content: center;
+  border-radius: 11px; background: var(--panel); border: 1px solid var(--border); color: var(--muted); cursor: pointer; opacity: .7;
+  box-shadow: 0 2px 10px rgba(0,0,0,.35); transition: opacity .15s, color .15s, border-color .15s, background-color .15s; }
+.side-tab:hover { opacity: 1; color: var(--accent); border-color: var(--accent); background: var(--panel-2); }
+.side-tab svg { width: 9px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .24s cubic-bezier(.2,.8,.2,1); }
+.side-tab.open svg { transform: scaleX(-1); } /* encogida: la flecha apunta hacia fuera (abrir) */
+body.couch-on .side-rail { display: none; }
+body.frameless .side-tab { -webkit-app-region: no-drag; }
+/* Próxima versión: Configuración ordenada por grupos y con buscador */
+.settings-nav .nav-group { margin: 12px 10px 4px; font-size: 10.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); opacity: .8; }
+.settings-nav .nav-group:first-of-type { margin-top: 6px; }
+.settings-nav .set-search { width: 100%; padding: 7px 10px; font-size: 13px; border-radius: 8px; margin-bottom: 2px; }
+.settings-nav { width: 220px; }
+.settings-page .s-miss { display: none !important; }
+.settings-body.searching .settings-page { padding-bottom: 14px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
+.settings-body.searching .settings-page:last-of-type { border-bottom: 0; }
+
+/* Próxima versión: editor del encuadre de la portada */
+.fe-box { width: auto; max-width: 92vw; align-items: center; }
+.fe-box h2 { font-size: 16px; margin: 0; align-self: stretch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 70vw; }
+.fe-view { position: relative; overflow: hidden; border-radius: 12px; border: 1px solid var(--border); background: var(--panel-2); cursor: grab; touch-action: none; user-select: none; box-shadow: 0 10px 30px rgba(0,0,0,.45); max-width: 86vw; max-height: 62vh; }
+.fe-view.dragging { cursor: grabbing; }
+.fe-view img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.fe-zoom { display: flex; align-items: center; gap: 10px; align-self: stretch; }
+.fe-zoom input { flex: 1; }
+.fe-info { align-self: stretch; text-align: center; }
+.fe-box .modal-actions { align-self: stretch; }
+.fe-shade { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to top, var(--bg) 0%, color-mix(in srgb, var(--bg) 55%, transparent) 45%, rgba(0,0,0,.25) 100%); opacity: .85; }

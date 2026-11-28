@@ -191,6 +191,72 @@ document.addEventListener('visibilitychange', refreshAnim);
 function appIdle() { return document.hidden || !!(runState && runState.state === 'running'); }
 function syncIdle() { document.documentElement.classList.toggle('app-idle', appIdle()); if (animMode !== 'all') refreshAnim(); }
 addEventListener('focus', syncIdle); addEventListener('blur', syncIdle); document.addEventListener('visibilitychange', syncIdle);
+// ---------- Vista previa en movimiento y portadas con relieve ----------
+// Vista previa: al quedarte un momento sobre un juego se reproduce su clip corto de Steam («microtrailer», 6 s, sin sonido)
+// o tu tráiler propio. Un solo vídeo a la vez en toda la biblioteca; solo se descarga cuando te paras en el juego.
+// Relieve: la portada se inclina hacia el cursor con un brillo que lo sigue (solo transformaciones: no recalcula la página).
+let cardPreview = true, cardTilt = true;
+const PREVIEW_DELAY = 650;
+let pvCard = null, pvTimer = null, pvVideo = null;
+function previewSrc(g) {
+  const ct = g.customTrailer;
+  if (ct && ct.kind === 'file' && ct.path) return fileUrl(ct.path);
+  // el clip está en la misma carpeta que el flujo HLS del tráiler (vale también para los tráileres nuevos); si no, en la dirección antigua por id
+  const ms = (g.info && g.info.movies) || [];
+  const h = ms.find((x) => /\/hls_264_master\.m3u8/.test(String(x.hls || '')));
+  if (h) return String(h.hls).split('?')[0].replace(/hls_264_master\.m3u8$/, 'microtrailer.webm');
+  const m = ms.find((x) => /^\d+$/.test(String(x.id || '')));
+  return m ? `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${m.id}/microtrailer.webm` : null;
+}
+function stopPreview() {
+  clearTimeout(pvTimer); pvTimer = null;
+  if (pvVideo) { const v = pvVideo; pvVideo = null; v.classList.remove('on'); setTimeout(() => { try { v.pause(); v.removeAttribute('src'); v.load(); } catch {} v.remove(); }, 260); }
+  if (pvCard) pvCard.classList.remove('previewing');
+  pvCard = null;
+}
+function startPreview(card, g) {
+  stopPreview();
+  if (!cardPreview || cardShape !== 'wide' || document.hidden || document.body.classList.contains('couch-on')) return; // solo portadas horizontales: en las verticales el vídeo apaisado se ve recortado
+  const grid = card.closest('.grid'); if (grid && grid.classList.contains('list-view')) return;
+  const src = previewSrc(g); if (!src) return;
+  pvCard = card;
+  pvTimer = setTimeout(() => {
+    if (pvCard !== card || !card.isConnected) return;
+    const v = document.createElement('video');
+    v.className = 'card-preview'; v.muted = true; v.loop = true; v.playsInline = true; v.preload = 'auto';
+    v.addEventListener('playing', () => { if (pvVideo === v) { v.classList.add('on'); card.classList.add('previewing'); } }, { once: true });
+    v.addEventListener('error', () => { if (pvVideo === v) stopPreview(); }, { once: true });
+    v.src = src;
+    if (card.firstChild) card.firstChild.after(v); else card.prepend(v); // justo encima de la portada, debajo de insignias y botones
+    pvVideo = v;
+    v.play().catch(() => {});
+  }, PREVIEW_DELAY);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopPreview(); });
+function wireCardFx(card, g) {
+  card.addEventListener('mouseenter', () => startPreview(card, g));
+  card.addEventListener('mouseleave', () => { if (pvCard === card) stopPreview(); });
+  card.addEventListener('dragstart', () => { if (pvCard === card) stopPreview(); });
+  // relieve: rotación según la posición del ratón (máx. 4°) y brillo que la sigue; se agrupa por fotograma
+  card.append(el('span', 'card-holo'));
+  let raf = 0, last = null;
+  const paint = () => {
+    raf = 0; if (!last) return;
+    const r = card.getBoundingClientRect(); if (!r.width) return;
+    const x = Math.min(1, Math.max(0, (last.clientX - r.left) / r.width)), y = Math.min(1, Math.max(0, (last.clientY - r.top) / r.height));
+    card.style.setProperty('--ry', ((x - .5) * 8).toFixed(2) + 'deg');
+    card.style.setProperty('--rx', ((.5 - y) * 8).toFixed(2) + 'deg');
+    card.style.setProperty('--mx', (x * 100).toFixed(1) + '%');
+    card.style.setProperty('--my', (y * 100).toFixed(1) + '%');
+  };
+  card.addEventListener('mousemove', (e) => {
+    if (!cardTilt || card.closest('.grid.list-view') || document.body.classList.contains('couch-on')) return;
+    if (!card.classList.contains('tilting')) card.classList.add('tilting');
+    last = e; if (!raf) raf = requestAnimationFrame(paint);
+  });
+  card.addEventListener('mouseleave', () => { last = null; card.classList.remove('tilting'); for (const p of ['--rx', '--ry', '--mx', '--my']) card.style.removeProperty(p); });
+}
+
 function wireAnim(card, animSrc) {
   const img = card.querySelector('img[data-anim]');
   if (!img || animMode === 'all') return;
@@ -540,6 +606,7 @@ function renderSourceFilters(counts) {
     rows.push(row);
   }
   $('#sourceFilters').replaceChildren(...rows);
+  sideTitles();
 }
 
 const sortedCollections = () => collections.slice().sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base', numeric: true }));
@@ -928,7 +995,7 @@ async function renderProfile() {
     shotsCard = card('Capturas recientes', '', sg);
   } else {
     const p = el('p', 'hint');
-    p.append(document.createTextNode(overlayOn ? 'Todavía no hay capturas. Mientras juegas pulsa ' : 'Las capturas están desactivadas (actívalas en Configuración > Overlay y capturas). Atajo: '), el('span', 'kbd', hotkeys.shot), document.createTextNode('.'));
+    p.append(document.createTextNode(overlayOn ? 'Todavía no hay capturas. Mientras juegas pulsa ' : 'Las capturas están desactivadas (actívalas en Configuración > Al jugar). Atajo: '), el('span', 'kbd', hotkeys.shot), document.createTextNode('.'));
     shotsCard = card('Capturas recientes', '', p);
   }
 
@@ -1004,7 +1071,8 @@ function fitTopNav() {
   const items = nav.querySelector('.top-items'), right = nav.querySelector('.top-right');
   const cs = getComputedStyle(nav);
   const navW = nav.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-  const rightW = right ? right.offsetWidth : 0, GAP = 16, MIN = 11, CENTER_MIN = 14;
+  // separación con la campana, el perfil y los botones de la ventana: entre 32 y 64 px según el ancho (con 16 se veían pegados)
+  const rightW = right ? right.offsetWidth : 0, GAP = Math.round(Math.min(64, Math.max(32, window.innerWidth * 0.03))), MIN = 11, CENTER_MIN = 14;
   const maxF = Math.min(21, Math.max(15, window.innerWidth * 0.0135));
   const kids = [...items.children].filter((k) => k.offsetWidth || k.getClientRects().length);
   const widthAt = (f) => { nav.style.setProperty('--nav-fs', f.toFixed(2) + 'px'); return kids.reduce((t, k) => t + k.offsetWidth, 0) + f * 1.3 * (kids.length - 1); };
@@ -1017,6 +1085,7 @@ function fitTopNav() {
   const room = mode === 'center' ? center : left;
   for (let i = 0; i < 12 && f > MIN && w > room; i++) { f = Math.max(MIN, f - 0.5); w = widthAt(f); } // ajuste fino (los contadores no crecen con la letra)
   if (w > room) { mode = 'wrap'; f = Math.max(MIN, Math.min(15, maxF * left * 1.8 / widthAt(maxF))); widthAt(f); } // ni con la letra mínima: en dos líneas, nunca cortado
+  nav.style.setProperty('--nav-gap', GAP + 'px'); // el mismo aire cuando los apartados ocupan el hueco a la izquierda
   nav.classList.toggle('nav-left', mode !== 'center');
   nav.classList.toggle('nav-wrap', mode === 'wrap');
 }
@@ -1418,6 +1487,61 @@ if (window.api.onSgdbDone) window.api.onSgdbDone(async (r) => {
   if (r.added > 0) { await load(); if (!r.silent) toast(`SteamGridDB: ${r.added} imágenes nuevas`, 4000); }
 });
 
+// ---------- Botones de la ventana: Comptus no usa el marco de Windows (minimizar, maximizar / restaurar y cerrar) ----------
+(() => {
+  const right = document.querySelector('.top-right');
+  if (!right || !window.api.winCtl || !/Windows/i.test(navigator.userAgent)) return;
+  document.body.classList.add('frameless');
+  const box = el('div', 'win-ctl');
+  const mk = (cls, title, fn) => { const b = el('button', 'wc ' + cls); b.type = 'button'; b.title = title; b.onclick = fn; box.append(b); return b; };
+  const svg = (d) => `<svg viewBox="0 0 10 10" aria-hidden="true">${d}</svg>`;
+  mk('wc-min', 'Minimizar', () => window.api.winCtl('min')).innerHTML = svg('<path d="M1 5h8"/>');
+  const max = mk('wc-max', 'Maximizar', () => window.api.winCtl('max').then(paint));
+  mk('wc-close', 'Cerrar', () => window.api.winCtl('close')).innerHTML = svg('<path d="M1.5 1.5l7 7M8.5 1.5l-7 7"/>');
+  function paint(m) {
+    max.title = m ? 'Restaurar' : 'Maximizar';
+    max.innerHTML = m ? svg('<path d="M3 3V1h6v6H7"/><rect x="1" y="3" width="6" height="6"/>') : svg('<rect x="1" y="1" width="8" height="8"/>');
+  }
+  paint(false);
+  window.api.onWinState(paint);
+  window.api.winCtl('state').then(paint).catch(() => {});
+  right.append(box);
+})();
+
+// ---------- Barra lateral compacta: solo iconos (arrastrando su borde a la izquierda; a la derecha se vuelve a abrir) ----------
+let sideMini = false;
+// cada botón de la barra lleva su nombre como texto emergente: en la barra compacta es lo único que lo identifica
+function sideTitles() {
+  for (const b of document.querySelectorAll('.sidebar .filter')) {
+    if (b.title) continue;
+    const fl = b.querySelector('.flabel');
+    const t = (fl ? fl.textContent : [...b.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('')).trim();
+    if (t) b.title = t;
+  }
+  for (const b of [$('#openTheme'), $('#addLocal')]) if (b && !b.title) b.title = b.textContent.replace('＋', '').trim();
+}
+let sideSnapT = null;
+// Pestaña a media altura en el borde de la barra: la encoge o la vuelve a abrir (al ancho que tenía: el encogido no lo toca).
+// Va en un carril de ancho cero entre la barra y el contenido, así sigue al borde también durante la animación.
+{
+  const rail = el('div', 'side-rail'), tab = el('button', 'side-tab');
+  tab.type = 'button'; tab.innerHTML = '<svg viewBox="0 0 10 16" aria-hidden="true"><path d="M7 2L2 8l5 6"/></svg>';
+  tab.onclick = () => setSideMini(!sideMini, true);
+  rail.append(tab);
+  document.querySelector('.sidebar').after(rail);
+}
+function setSideMini(on, save) {
+  sideMini = !!on;
+  const tb = document.querySelector('.side-tab'); if (tb) { tb.title = sideMini ? 'Mostrar la barra completa' : 'Encoger la barra (solo iconos)'; tb.classList.toggle('open', sideMini); }
+  const side = document.querySelector('.sidebar');
+  // el cambio de forma se anima aunque sea a mitad de un arrastre (mientras se arrastra, el ancho sigue al ratón sin animación)
+  side.classList.add('side-snap'); clearTimeout(sideSnapT); sideSnapT = setTimeout(() => side.classList.remove('side-snap'), 280);
+  side.classList.toggle('mini', sideMini);
+  sideTitles();
+  if (save) window.api.setSettings({ sideMini });
+  setTimeout(() => { try { layoutGrid(); } catch {} }, 230); // cuando termina la animación del ancho, la cuadrícula ocupa el sitio nuevo
+}
+
 // ---------- Barra lateral con ancho ajustable (se arrastra su borde) ----------
 {
   const side = document.querySelector('.sidebar'), MIN = 200, MAX = 560, DEF = 250;
@@ -1432,12 +1556,24 @@ if (window.api.onSgdbDone) window.api.onSgdbDone(async (r) => {
   window.__sideSet = (v) => set(v, false);
   h.addEventListener('pointerdown', (e) => {
     e.preventDefault(); h.setPointerCapture(e.pointerId); document.body.classList.add('side-resizing');
-    const x0 = e.clientX, w0 = side.getBoundingClientRect().width;
-    const move = (ev) => set(w0 + ev.clientX - x0, false);
-    const up = () => { h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up); document.body.classList.remove('side-resizing'); set(w, true); };
+    // un solo gesto: hacia la izquierda, por debajo del mínimo, pasa a compacta; sin soltar, hacia la derecha se vuelve a abrir
+    // (con margen entre los dos puntos para que no parpadee justo en el límite)
+    const x0 = e.clientX, w0 = side.getBoundingClientRect().width, wasMini = sideMini;
+    const move = (ev) => {
+      const v = w0 + ev.clientX - x0;
+      if (!sideMini && v < 130) { setSideMini(true, false); return; }
+      if (sideMini) { if (v > 160) setSideMini(false, false); else return; }
+      set(v, false);
+    };
+    const up = () => {
+      h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up);
+      document.body.classList.remove('side-resizing');
+      if (sideMini !== wasMini) window.api.setSettings({ sideMini });
+      if (!sideMini) set(w, true);
+    };
     h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
   });
-  h.addEventListener('dblclick', () => set(DEF, true));
+  h.addEventListener('dblclick', () => { if (sideMini) setSideMini(false, true); else set(DEF, true); });
 }
 
 // ---------- Eventos y rebajas ----------
@@ -1894,6 +2030,14 @@ function makeCard(g) {
     card.append(sp);
   }
 
+  // Aro de progreso de logros (debajo de la estrella): solo si ya tienes alguno y no está al 100 % (ese ya lleva su trofeo)
+  if (achRing && g.achievements && g.achievements.total > 0 && g.achievements.unlocked > 0 && !isComplete(g)) {
+    const a = g.achievements, pct = Math.min(99, Math.floor((100 * a.unlocked) / a.total));
+    const ring = el('span', 'ach-ring');
+    ring.title = `Logros: ${a.unlocked} de ${a.total} (${pct} %)`;
+    ring.innerHTML = `<svg viewBox="0 0 36 36" aria-hidden="true"><circle class="t" cx="18" cy="18" r="15.5"/><circle class="v" cx="18" cy="18" r="15.5" pathLength="100" stroke-dasharray="${pct} 100"/></svg><b>${pct}</b>`;
+    card.append(ring);
+  }
   const fav = el('button', 'fav', g.favorite ? '[[starFill]]' : '[[star]]');
   fav.title = g.favorite ? 'Quitar de favoritos' : 'Añadir a favoritos';
   fav.onclick = () => toggleFav(g);
@@ -1974,6 +2118,7 @@ function makeCard(g) {
     shiningCard = card;
   });
   glare.addEventListener('animationend', (e) => { if (e.animationName === 'cardShine') { card.classList.remove('shining'); if (shiningCard === card) shiningCard = null; } });
+  wireCardFx(card, g);
   // Arrastrar la portada (o todas las seleccionadas, si es una de ellas) hasta una colección del panel que aparece
   card.draggable = true;
   card.addEventListener('dragstart', (e) => {
@@ -2365,7 +2510,7 @@ function makeShortcut(g) {
     { icon: 'folder', label: 'En el menú Inicio', run: () => go('start') },
   ]);
 }
-// ---------- Sincronizar entre PCs (Configuración > Sistema) ----------
+// ---------- Sincronizar entre PCs (Configuración > Sincronizar y copias) ----------
 const agoTxt = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'ahora mismo' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} días`; };
 async function syncPaint(msg, bad) {
   const s = await window.api.syncStatus();
@@ -2386,7 +2531,7 @@ $('#syncOneDrive').onclick = async () => syncAfter(await window.api.syncSetDir('
 $('#syncPick').onclick = async () => syncAfter(await window.api.syncSetDir('pick'));
 $('#syncNowBtn').onclick = async () => { $('#syncMsg').textContent = 'Sincronizando…'; syncAfter(await window.api.syncNow()); };
 $('#syncOff').onclick = async () => { await window.api.syncSetDir(null); syncPaint('Desactivado. Los datos de este PC se quedan como están; el archivo de este PC sigue en la carpeta (puedes borrarlo).'); };
-document.querySelector('.settings-nav [data-tab="backup"]')?.addEventListener('click', () => syncPaint().catch(() => {}));
+document.querySelector('.settings-nav [data-tab="data"]')?.addEventListener('click', () => syncPaint().catch(() => {}));
 syncPaint().catch(() => {});
 // Ajustes que llegan de otro PC mientras Comptus está abierto: se recarga la ventana cuando no la estás mirando
 let syncReload = false;
@@ -2412,7 +2557,63 @@ function updateCoverPreview() {
 
 // ---------- Menú de cada juego (clic derecho en tarjetas y lista, y botón ⋯ en su página) ----------
 const hasLocation = (g) => !!(g.installPath || g.exe);
-const RESET_ALL = { icon: null, cover: null, banner: null, logo: null, logoOff: null, logoPos: null, logoSize: null, logoX: null, logoY: null, accent: null, colorMode: null };
+const RESET_ALL = { icon: null, cover: null, banner: null, logo: null, logoOff: null, logoPos: null, logoSize: null, logoX: null, logoY: null, accent: null, colorMode: null, heroPos: null };
+
+// ---------- Encuadre del banner de la ficha: qué parte de la imagen se ve (punto x/y en % y zoom). Se guarda en heroPos ----------
+const HERO_FRAME0 = { x: 50, y: 0, z: 1 }; // lo normal: centrado arriba, sin zoom
+function frameImg(img, fr) { // vista previa del editor: la misma cuenta que el banner (cubrir + punto + zoom desde ese punto)
+  img.style.objectPosition = `${fr.x}% ${fr.y}%`;
+  img.style.transform = fr.z > 1 ? `scale(${fr.z})` : ''; img.style.transformOrigin = `${fr.x}% ${fr.y}%`;
+}
+function applyHeroFrame(hero, fr) {
+  const f = fr || HERO_FRAME0; // va en variables: la imagen del banner se pone al cargar con «centrada arriba» y pisaría la posición
+  hero.style.setProperty('--hx', f.x + '%'); hero.style.setProperty('--hy', f.y + '%'); hero.style.setProperty('--hz', f.z);
+  if (!fr) for (const v of ['--hx', '--hy', '--hz']) hero.style.removeProperty(v);
+}
+function openFrameEditor(g) {
+  const key = 'heroPos';
+  const src = [g.bannerAnim || g.bannerSm || g.banner, g.bannerFallback].find(Boolean);
+  if (!src) { toast('Este juego no tiene banner que encuadrar'); return; }
+  const live = document.querySelector('#detail:not(.hidden) .hero'); // misma forma que el banner de la ficha (o la habitual si no está abierta)
+  const ratio = live && live.offsetHeight ? live.offsetWidth / live.offsetHeight : Math.max(2.2, (innerWidth - 300) / Math.max(340, Math.min(560, innerHeight * 0.34)));
+  const W = Math.min(760, Math.round(innerWidth * 0.8)), H = Math.round(W / ratio);
+  let fr = { ...HERO_FRAME0, ...(g[key] || {}) };
+  const back = el('div', 'modal fe-back'), box = el('div', 'modal-box fe-box');
+  const view = el('div', 'fe-view'); view.style.width = W + 'px'; view.style.height = H + 'px';
+  const img = new Image(); img.src = imgUrl(src); img.draggable = false; view.append(img);
+  const shade = el('div', 'fe-shade'); view.append(shade); // el degradado oscuro de abajo, como en la ficha (ahí va el título)
+  const zoom = document.createElement('input'); zoom.type = 'range'; zoom.min = '1'; zoom.max = '3'; zoom.step = '0.05';
+  const info = el('div', 'hint fe-info');
+  const paint = () => { frameImg(img, fr); zoom.value = fr.z; info.textContent = `Arrastra la imagen para elegir qué se ve · zoom ${Math.round(fr.z * 100)} %`; };
+  // arrastrar: el punto se mueve al revés que el ratón, en proporción a lo que la imagen sobresale del banner
+  view.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); try { view.setPointerCapture(e.pointerId); } catch {} view.classList.add('dragging');
+    const x0 = e.clientX, y0 = e.clientY, f0 = { ...fr };
+    const nw = img.naturalWidth || W, nh = img.naturalHeight || H, sc = Math.max(W / nw, H / nh);
+    const exX = nw * sc * f0.z - W, exY = nh * sc * f0.z - H; // lo que sobra a los lados y arriba/abajo
+    const move = (ev) => {
+      if (exX > 1) fr.x = Math.min(100, Math.max(0, f0.x - ((ev.clientX - x0) / exX) * 100));
+      if (exY > 1) fr.y = Math.min(100, Math.max(0, f0.y - ((ev.clientY - y0) / exY) * 100));
+      paint();
+    };
+    const up = () => { view.removeEventListener('pointermove', move); view.removeEventListener('pointerup', up); view.removeEventListener('pointercancel', up); view.classList.remove('dragging'); };
+    view.addEventListener('pointermove', move); view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
+  });
+  view.addEventListener('wheel', (e) => { e.preventDefault(); fr.z = Math.min(3, Math.max(1, +(fr.z - Math.sign(e.deltaY) * 0.1).toFixed(2))); paint(); }, { passive: false });
+  zoom.oninput = () => { fr.z = +zoom.value; paint(); };
+  const close = () => { back.remove(); document.removeEventListener('keydown', onKey, true); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } else if (e.key === 'Enter') { e.preventDefault(); save.click(); } };
+  document.addEventListener('keydown', onKey, true);
+  const reset = el('button', 'ghost', 'Como estaba'); reset.type = 'button'; reset.onclick = () => { fr = { ...HERO_FRAME0 }; paint(); };
+  const cancel = el('button', 'ghost', 'Cancelar'); cancel.type = 'button'; cancel.onclick = close;
+  const save = el('button', 'primary', 'Guardar'); save.type = 'button';
+  save.onclick = async () => { close(); await saveCustom(g, { [key]: fr }); toast('Encuadre del banner guardado'); };
+  const zrow = el('div', 'fe-zoom'); zrow.append(el('span', null, 'Zoom'), zoom); // también con la rueda del ratón sobre la imagen
+  const acts = el('div', 'modal-actions'); acts.append(reset, cancel, save);
+  box.append(el('h2', null, 'Encuadre del banner · ' + g.name), view, zrow, info, acts);
+  back.append(box); back.onclick = (e) => { if (e.target === back) close(); };
+  document.body.append(back); paint();
+}
 
 async function pickImageFor(g, key) {
   const p = await window.api.pickImage(key, g.name);
@@ -2453,6 +2654,7 @@ function gameMenuItems(g, fromPage = false) {
     { sep: true },
     { icon: 'diamond', label: 'Cambiar icono…', run: () => pickImageFor(g, 'icon') },
     { icon: 'card', label: 'Cambiar portada…', run: () => pickImageFor(g, 'cover') },
+    { icon: 'image', label: 'Ajustar encuadre del banner…', run: () => openFrameEditor(g) },
     { icon: 'image', label: 'Cambiar banner…', run: () => pickImageFor(g, 'banner') },
     { icon: 'type', label: 'Cambiar logotipo…', run: () => pickImageFor(g, 'logo') },
     { icon: 'undo', label: 'Restablecer personalización', run: () => saveCustom(g, RESET_ALL) },
@@ -2634,6 +2836,8 @@ function openDetail(id) {
 
 // Fondo de la página de un juego: su banner, muy oscurecido, detrás de todo el contenido (opción en Configuración > Fondo)
 let gameBg = true;
+let bgMotion = 'soft'; // movimiento lento de las imágenes de fondo: 'soft' | 'strong' | 'off'
+function applyBgMotion() { document.body.classList.toggle('kb-soft', bgMotion === 'soft'); document.body.classList.toggle('kb-strong', bgMotion === 'strong'); }
 function applyGameBg(box, g) {
   const urls = [g.bannerSm || g.banner, g.bannerFallback].filter(Boolean).map(imgUrl);
   box.classList.remove('has-gbg'); box.style.removeProperty('--gbg');
@@ -2872,6 +3076,8 @@ function renderDetail() {
   // --- Cabecera con banner ---
   const hero = el('div', 'hero');
   setBackground(hero, [g.bannerAnim || g.bannerSm || g.banner, g.bannerFallback].filter(Boolean).map(imgUrl), colorFor(g.name));
+  { const art = el('div', 'hero-art'); art.append(el('i')); hero.prepend(art); } // copia la imagen del banner para moverla despacio (Configuración > Fondo)
+  applyHeroFrame(hero, g.heroPos); // encuadre elegido para el banner de este juego
   hero.oncontextmenu = (e) => {
     if (e.target.closest('.tools') || e.target.closest('textarea')) return;
     e.preventDefault();
@@ -3403,7 +3609,7 @@ async function fillMyShots(g, box) {
   if (state.detailId !== g.id) return;
   if (!list.length) {
     const p = el('p', 'hint');
-    p.append(document.createTextNode(overlayOn ? 'Todavía no hay capturas. Mientras juegas pulsa ' : 'Las capturas están desactivadas (actívalas en Configuración > Overlay y capturas). Atajo: '));
+    p.append(document.createTextNode(overlayOn ? 'Todavía no hay capturas. Mientras juegas pulsa ' : 'Las capturas están desactivadas (actívalas en Configuración > Al jugar). Atajo: '));
     p.append(el('span', 'kbd', hotkeys.shot));
     p.append(document.createTextNode('.'));
     box.replaceChildren(p);
@@ -3660,6 +3866,7 @@ function applyBackground() {
   const auto = !!cb && collBgAuto; // banner automático: apaisado y de baja resolución
   main.style.setProperty('--bg-blur', Math.max(bg.blur, auto ? 6 : 0) + 'px'); const P = cb || (badBg.has(bg.path) ? null : bg.path), A = cb ? null : bg.art; // dentro de una colección con fondo propio se usa ese
   const vid = P && isVideoPath(P);
+  main.classList.toggle('bg-vid', !!vid); // el movimiento lento es solo para imágenes: los vídeos ya se mueven
   layer.classList.toggle('wide', !!auto && !vid && !!P);
   if (!vid && bgVideo) { bgVideo.pause(); bgVideo.removeAttribute('src'); bgVideo.load(); bgVideo.remove(); bgVideo = null; }
   if (vid) {
@@ -3732,6 +3939,7 @@ async function adaptThemeToBackground(quiet) {
   toast('Colores adaptados al fondo. Si te gustan, ponle nombre y guárdalo como tema');
   return true;
 }
+$('#bgMotion').onchange = (e) => { bgMotion = ['soft', 'strong', 'off'].includes(e.target.value) ? e.target.value : 'soft'; applyBgMotion(); window.api.setSettings({ bgMotion }); };
 $('#gameBg').onchange = (e) => { gameBg = e.target.checked; window.api.setSettings({ gameBg }); const g = state.games.find((x) => x.id === state.detailId); if (g) applyGameBg($('#detail'), g); };
 // Diagnóstico del fondo de colecciones: qué ve Comptus ahora mismo (para ajustar si no se aplica)
 function collBgDiag() {
@@ -3866,6 +4074,7 @@ function applyCardSize() {
 // Un solo lugar para cambiar el tamaño: sincroniza los dos controles y guarda
 // Al cambiar de pantalla (otro monitor o giro): se recupera el tamaño guardado para esa pantalla; si es nueva, se conserva el actual
 let screenT = null;
+let achRing = true; // Configuración: aro de progreso de logros en las portadas
 let sizeAnim = true; // Configuración: animar las portadas al cambiar de tamaño por cambio de pantalla (si no, cambian al instante)
 function switchCardSize(saved) { // cambio de pantalla: cada portada viaja (posición y tamaño) de donde estaba a donde queda, sin parpadeo
   const g = $('#grid'), apply = () => { cardSize = saved; applyCardSize(); syncSizeSliders(); saveTheme(); };
@@ -3989,6 +4198,60 @@ for (const [id, key] of [['#autoDay', 'day'], ['#autoNight', 'night'], ['#autoFr
   $(id).onchange = (e) => { autoTheme[key] = e.target.value; saveAutoTheme(); autoPeriod = null; autoThemeTick(true); };
 }
 try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => autoThemeTick(false)); } catch {}
+// ---------- Tipografía de la interfaz (Configuración > Letra, sonido y animación). Las fuentes libres van en renderer/fonts (licencia OFL) ----------
+const UI_FONTS = [
+  ['segoe', 'Segoe UI (la de Windows)', "'Segoe UI', system-ui, sans-serif"],
+  ['bahn', 'Bahnschrift (Windows, estilo DIN)', "'Bahnschrift', 'Segoe UI', sans-serif"],
+  ['inter', 'Inter (moderna y muy legible)', "'Inter', 'Segoe UI', sans-serif"],
+  ['montserrat', 'Montserrat (geométrica)', "'Montserrat', 'Segoe UI', sans-serif"],
+  ['spacegrotesk', 'Space Grotesk (con carácter)', "'Space Grotesk', 'Segoe UI', sans-serif"],
+  ['nunito', 'Nunito (redondeada)', "'Nunito', 'Segoe UI', sans-serif"],
+  ['quicksand', 'Quicksand (suave y fina)', "'Quicksand', 'Segoe UI', sans-serif"],
+  ['fredoka', 'Fredoka (redonda y divertida)', "'Fredoka', 'Segoe UI', sans-serif"],
+  ['comic', 'Comic Neue (tipo cómic)', "'Comic Neue', 'Segoe UI', sans-serif"],
+  ['lora', 'Lora (serif clásica, de libro)', "'Lora', Georgia, serif"],
+  ['zilla', 'Zilla Slab (serif robusta)', "'Zilla Slab', Georgia, serif"],
+  ['cinzel', 'Cinzel (fantasía épica, mayúsculas romanas)', "'Cinzel', Georgia, serif"],
+  ['oswald', 'Oswald (condensada, de titulares)', "'Oswald', 'Segoe UI', sans-serif"],
+  ['teko', 'Teko (muy condensada, deportiva)', "'Teko', 'Segoe UI', sans-serif"],
+  ['rajdhani', 'Rajdhani (técnica, estrecha)', "'Rajdhani', 'Segoe UI', sans-serif"],
+  ['exo', 'Exo 2 (futurista)', "'Exo 2', 'Segoe UI', sans-serif"],
+  ['chakra', 'Chakra Petch (gamer)', "'Chakra Petch', 'Segoe UI', sans-serif"],
+  ['oxanium', 'Oxanium (ciencia ficción)', "'Oxanium', 'Segoe UI', sans-serif"],
+  ['orbitron', 'Orbitron (espacial, muy marcada)', "'Orbitron', 'Segoe UI', sans-serif"],
+  ['mono', 'JetBrains Mono (de terminal)', "'JetBrains Mono', Consolas, monospace"],
+  ['vt323', 'VT323 (pantalla antigua, CRT)', "'VT323', Consolas, monospace"],
+  ['pixel', 'Pixelify Sans (píxel retro)', "'Pixelify Sans', 'Segoe UI', sans-serif"],
+  ['typewriter', 'Special Elite (máquina de escribir)', "'Special Elite', 'Courier New', monospace"],
+];
+let uiFont = 'segoe';
+function applyUiFont(id, save) {
+  const f = UI_FONTS.find((x) => x[0] === id) || UI_FONTS[0];
+  uiFont = f[0];
+  if (uiFont === 'segoe') document.documentElement.style.removeProperty('--ui-font'); else document.documentElement.style.setProperty('--ui-font', f[2]);
+  const sel = $('#uiFont'); if (sel && sel.value !== uiFont) sel.value = uiFont;
+  if (save) window.api.setSettings({ uiFont });
+  try { fitTopNav(); layoutGrid(); } catch {} // otra letra ocupa otro ancho: el menú superior y la cuadrícula se recolocan
+}
+{
+  const sel = $('#uiFont');
+  for (const [id, label, fam] of UI_FONTS) { const o = document.createElement('option'); o.value = id; o.textContent = label; o.style.fontFamily = fam; sel.append(o); }
+  sel.onchange = () => applyUiFont(sel.value, true);
+}
+
+// ---------- Efectos de sonido (renderer/uisound.js) ----------
+let uiSound = { pack: 'soft', vol: 40, hover: true };
+function applyUiSound(save) {
+  if (window.UISound) UISound.configure(uiSound);
+  $('#uiSound').value = uiSound.pack; $('#uiSoundVol').value = uiSound.vol; $('#uiSoundHover').checked = uiSound.hover;
+  $('#uiSoundVol').disabled = $('#uiSoundHover').disabled = uiSound.pack === 'off';
+  if (save) { clearTimeout(applyUiSound.t); applyUiSound.t = setTimeout(() => window.api.setSettings({ uiSound }), 250); }
+}
+$('#uiSound').onchange = (e) => { uiSound.pack = e.target.value; applyUiSound(true); if (window.UISound) UISound.demo(); }; // muestra: unas notas al pasar, un clic y abrir
+$('#uiSoundVol').oninput = (e) => { uiSound.vol = +e.target.value; applyUiSound(true); };
+$('#uiSoundVol').onchange = () => { if (window.UISound) UISound.play('click', true); }; // al soltar, se oye cómo queda
+$('#uiSoundHover').onchange = (e) => { uiSound.hover = e.target.checked; applyUiSound(true); };
+
 let myThemes = []; // temas propios: { id, name, bg, panel, text, accent, accent2 }
 function chooseTheme(p) {
     theme = { id: p.id, name: p.name, bg: p.bg, panel: p.panel, text: p.text, accent: p.accent, accent2: p.accent2, preset: p.id };
@@ -3998,6 +4261,7 @@ function chooseTheme(p) {
       applyBackground(); saveBackground(); syncThemeModal();
     } else if (p.art) { bg.path = null; bg.art = p.art; applyBackground(); saveBackground(); syncThemeModal(); }
     else if (bg.art) { bg.art = null; applyBackground(); saveBackground(); }
+    if (p.font && p.font !== uiFont) applyUiFont(p.font, true); // tema propio guardado con su letra (los incluidos no la cambian)
     applyTheme(theme);
     syncThemeModal();
     saveTheme();
@@ -4052,7 +4316,7 @@ function saveMyTheme() {
   const found = myThemes.find((t) => t.name.toLowerCase() === name.toLowerCase());
   const id = found ? found.id : 'my:' + Date.now().toString(36);
   const withBg = $('#themeWithBg').checked;
-  const t = { id, name, bg: theme.bg, panel: theme.panel, text: theme.text, accent: theme.accent, accent2: theme.accent2,
+  const t = { id, name, bg: theme.bg, panel: theme.panel, text: theme.text, accent: theme.accent, accent2: theme.accent2, font: uiFont,
     ...(withBg ? { bgCfg: { path: bg.path || null, art: bg.path ? null : (bg.art || null), dim: bg.dim, blur: bg.blur } } : {}) };
   myThemes = found ? myThemes.map((x) => (x.id === id ? t : x)) : [...myThemes, t];
   theme.preset = id;
@@ -4628,11 +4892,47 @@ if (window.api.getVersion) window.api.getVersion().then((v) => { $('#appVersion'
 let settingsTab = 'libs';
 function showSettingsTab(t) {
   settingsTab = t;
+  const ss = $('#setSearch'); if (ss && ss.value) { ss.value = ''; setSearchApply(); } // al elegir una pestaña se deja de buscar
   document.querySelectorAll('.settings-nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === t));
   document.querySelectorAll('.settings-page').forEach((p) => p.classList.toggle('hidden', p.dataset.page !== t));
   const pages = document.querySelector('.settings-pages'); if (pages) pages.scrollTop = 0;
   playIn(document.querySelector(`.settings-page[data-page="${t}"]`));
 }
+// Buscador de ajustes: muestra solo lo que coincide, de todas las pestañas (sin tildes ni mayúsculas). Cada grupo va de un título
+// de sección al siguiente: si coincide el título, se ve el grupo entero; las explicaciones se ven junto a la opción que acompañan
+function setSearchApply() {
+  const inp = $('#setSearch'); if (!inp) return;
+  const norm = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const q = norm(inp.value.trim());
+  document.querySelector('.settings-body').classList.toggle('searching', !!q);
+  document.querySelectorAll('.settings-nav button[data-tab]').forEach((b) => b.classList.toggle('active', !q && b.dataset.tab === settingsTab));
+  let total = 0;
+  for (const pg of document.querySelectorAll('.settings-page')) {
+    const kids = [...pg.children];
+    if (!q) { kids.forEach((k) => k.classList.remove('s-miss')); pg.classList.toggle('hidden', pg.dataset.page !== settingsTab); continue; }
+    const pageHit = norm(pg.querySelector('.page-h')?.textContent).includes(q);
+    let groupHit = false, prevHit = false, any = false, label = null, labelAny = false;
+    const closeGroup = () => { if (label) label.classList.toggle('s-miss', !labelAny); };
+    for (const k of kids) {
+      if (k.classList.contains('page-h')) continue;
+      if (k.classList.contains('section-label')) { closeGroup(); label = k; labelAny = false; groupHit = norm(k.textContent).includes(q); prevHit = false; continue; }
+      const txt = norm(k.textContent + ' ' + [...k.querySelectorAll('[title],[placeholder]')].map((e) => (e.title || '') + ' ' + (e.placeholder || '')).join(' '));
+      const isHint = k.matches('p.hint') && !k.id;
+      const hit = pageHit || groupHit || txt.includes(q) || (isHint && prevHit);
+      k.classList.toggle('s-miss', !hit);
+      if (!isHint) prevHit = hit;
+      if (hit) { any = true; labelAny = true; if (!isHint) total++; }
+    }
+    closeGroup();
+    pg.classList.toggle('hidden', !any);
+  }
+  let none = $('#setNone');
+  if (!none) { none = el('p', 'hint'); none.id = 'setNone'; document.querySelector('.settings-pages').prepend(none); }
+  none.textContent = q && !total ? 'No hay ningún ajuste con ese texto.' : '';
+  none.classList.toggle('hidden', !(q && !total));
+}
+$('#setSearch').oninput = setSearchApply;
+$('#setSearch').onkeydown = (e) => { if (e.key === 'Escape' && e.target.value) { e.stopPropagation(); e.target.value = ''; setSearchApply(); } };
 document.querySelector('.settings-nav').onclick = (e) => { const b = e.target.closest('button[data-tab]'); if (b) showSettingsTab(b.dataset.tab); };
 $('#openTheme').onclick = () => { refreshEpicState(); refreshXboxState(); refreshSystem(); syncThemeModal(); buildLibraries(); showSettingsTab(settingsTab); $('#themeModal').classList.remove('hidden'); };
 // Copias de seguridad
@@ -4677,6 +4977,9 @@ for (const [id, key] of Object.entries(THEME_KEYS)) {
 }
 $('#cardShape').onchange = (e) => { cardShape = e.target.value === 'wide' ? 'wide' : 'tall'; if (cardShape === 'wide') cardView = 'grid'; window.api.setSettings({ cardShape, cardView }); paintViewBtn(); applyShape(); layoutGrid(); load(); };
 $('#wideLogos').onchange = (e) => { wideLogos = e.target.checked; window.api.setSettings({ wideLogos }); load(); };
+$('#achRing').onchange = (e) => { achRing = e.target.checked; window.api.setSettings({ achRing }); render(); };
+$('#cardPreview').onchange = (e) => { cardPreview = e.target.checked; if (!cardPreview) stopPreview(); window.api.setSettings({ cardPreview }); };
+$('#cardTilt').onchange = (e) => { cardTilt = e.target.checked; window.api.setSettings({ cardTilt }); };
 $('#sizeAnim').onchange = (e) => { sizeAnim = e.target.checked; window.api.setSettings({ sizeAnim }); };
 $('#hideNames').onchange = (e) => { hideNames = e.target.checked; window.api.setSettings({ hideNames }); applyShape(); load(); };
 // Tamaño de las portadas POR COLUMNAS: las portadas llenan la fila justa, así que su tamaño solo cambia cuando cabe una
@@ -5060,6 +5363,9 @@ window.api.gameState().then(applyRunState).catch(() => {});
   SOURCES = sources || [];
   sourceEnabled = (s && s.sources) || {};
   if (s && s.theme) theme = { ...PRESETS[0], ...s.theme };
+  applyUiFont(s && s.uiFont, false);
+  if (s && s.uiSound && typeof s.uiSound === 'object') uiSound = { ...uiSound, ...s.uiSound, pack: ['soft', 'digital', 'glass', 'retro', 'wood', 'mech', 'space', 'bubble', 'off'].includes(s.uiSound.pack) ? s.uiSound.pack : 'soft', vol: Math.max(5, Math.min(100, +s.uiSound.vol || 40)) };
+  applyUiSound(false);
   myThemes = Array.isArray(s && s.myThemes) ? s.myThemes.filter((t) => t && t.id && t.name) : [];
   if (s && s.cardSize) cardSize = s.cardSize;
   if (s && s.cardSizes && typeof s.cardSizes === 'object') { cardSizes = { ...s.cardSizes }; curScreen = screenKey(); if (cardSizes[curScreen]) cardSize = cardSizes[curScreen]; }
@@ -5069,6 +5375,8 @@ window.api.gameState().then(applyRunState).catch(() => {});
   cardView = s && (s.cardView === 'details' || s.cardView === 'list') ? s.cardView : 'grid'; paintViewBtn();
   $('#cardShape').value = cardShape; $('#hideNames').checked = hideNames; applyShape();
   sizeAnim = !(s && s.sizeAnim === false); $('#sizeAnim').checked = sizeAnim;
+  achRing = !(s && s.achRing === false); $('#achRing').checked = achRing;
+  cardPreview = !(s && s.cardPreview === false); $('#cardPreview').checked = cardPreview; cardTilt = !(s && s.cardTilt === false); $('#cardTilt').checked = cardTilt;
   newsNotify = !(s && s.newsNotify === false);
   diskKeep = Array.isArray(s && s.diskKeep) ? s.diskKeep.slice(-500) : []; cleanAge = s && [0, 3, 6, 12].includes(s.cleanAge) ? s.cleanAge : 6;
   if (s && s.background) bg = { ...bg, ...s.background };
@@ -5080,6 +5388,7 @@ window.api.gameState().then(applyRunState).catch(() => {});
   transitions = !(s && s.transitions === false);
   autoBgColors = !(s && s.autoBgColors === false);
   gameBg = !(s && s.gameBg === false);
+  bgMotion = s && ['soft', 'strong', 'off'].includes(s.bgMotion) ? s.bgMotion : 'soft'; $('#bgMotion').value = bgMotion; applyBgMotion();
   autoCollBg = !!(s && s.autoCollBg);
   vidPauseBlur = !(s && s.vidPauseBlur === false); vidPauseBattery = !(s && s.vidPauseBattery === false); vidNoBlur = !!(s && s.vidNoBlur);
   boxTransp = Math.max(0, Math.min(70, parseInt(s && s.boxTransp, 10) || 0)); applyBoxTransp();
@@ -5108,6 +5417,7 @@ window.api.gameState().then(applyRunState).catch(() => {});
   sagaDismissed = Array.isArray(s && s.sagaDismissed) ? s.sagaDismissed.map(String).slice(-300) : [];
   navOpen = (s && s.navOpen) || {};
   navCollapsed = (s && s.navCollapsed) || {};
+  if (s && s.sideMini) setSideMini(true, false);
   if (s && s.filterOpen && !filterPanelEl) openFilter();
   applyCollapsed();
   autoTranslate = !(s && s.autoTranslate === false);

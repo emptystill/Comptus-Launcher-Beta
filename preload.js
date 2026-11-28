@@ -4,6 +4,8 @@ contextBridge.exposeInMainWorld('api', {
   getLibrary: () => ipcRenderer.invoke('library:get'),
   getSources: () => ipcRenderer.invoke('sources:get'),
   launch: (id) => ipcRenderer.invoke('game:launch', id),
+  winCtl: (what) => ipcRenderer.invoke('win:ctl', what),
+  onWinState: (cb) => ipcRenderer.on('win:state', (_e, max) => cb(!!max)),
   syncStatus: () => ipcRenderer.invoke('sync:status'),
   syncSetDir: (mode) => ipcRenderer.invoke('sync:setDir', mode),
   syncNow: () => ipcRenderer.invoke('sync:now'),

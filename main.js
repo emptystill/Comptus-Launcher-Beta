@@ -696,7 +696,7 @@ ipcMain.handle('game:toggleHidden', (_e, id) => {
 // Para juegos de Steam/Epic se guarda en meta (y pisa la portada por defecto);
 // la portada de un juego local vive en el propio juego.
 ipcMain.handle('game:setCustom', (_e, id, patch) => {
-  const allowed = ['banner', 'cover', 'icon', 'logo', 'logoPos', 'logoSize', 'logoX', 'logoY', 'colorMode', 'notes', 'accent', 'customTrailer', 'logoOff', 'status', 'tags', 'prefer', 'noMerge', 'mergeWith'];
+  const allowed = ['banner', 'cover', 'icon', 'logo', 'logoPos', 'logoSize', 'logoX', 'logoY', 'colorMode', 'notes', 'accent', 'customTrailer', 'logoOff', 'status', 'tags', 'prefer', 'noMerge', 'mergeWith', 'heroPos'];
   const store = loadStore();
   const meta = { ...(store.meta[id] || {}) };
   const local = store.local.find((x) => x.id === id);
@@ -714,6 +714,11 @@ ipcMain.handle('game:setCustom', (_e, id, patch) => {
       else v = null;
     }
     if (k === 'logoOff') v = v === true ? true : null;
+    if (k === 'heroPos') { // encuadre del banner de la ficha: punto x/y en % y zoom
+      const n = (x, a, b, d) => (Number.isFinite(+x) ? Math.min(b, Math.max(a, Math.round(+x * 10) / 10)) : d);
+      v = v && typeof v === 'object' ? { x: n(v.x, 0, 100, 50), y: n(v.y, 0, 100, 0), z: n(v.z, 1, 3, 1) } : null;
+      if (v && v.x === 50 && v.y === 0 && v.z === 1) v = null; // centrado arriba y sin zoom = lo normal
+    }
     if (k === 'prefer' || k === 'noMerge') v = v === true ? true : null;
     if (k === 'mergeWith') v = typeof v === 'string' && v && v.length < 300 && v !== id ? v : null;
     if (k === 'status') v = ['backlog', 'playing', 'done', 'dropped'].includes(v) ? v : null;
@@ -1737,6 +1742,14 @@ ipcMain.handle('app:quitAll', () => { quitting = true; try { flushStore(true); }
 let couchMin = false; // el modo consola se minimizó al iniciar un juego: se restaura al cerrarse
 ipcMain.handle('couch:minimize', () => { if (!win || win.isDestroyed()) return { ok: false }; couchMin = true; try { win.minimize(); } catch {} return { ok: true }; });
 ipcMain.handle('app:version', () => app.getVersion());
+// Botones propios de la ventana (no hay marco de Windows)
+ipcMain.handle('win:ctl', (_e, what) => {
+  if (!win || win.isDestroyed()) return false;
+  if (what === 'min') win.minimize();
+  else if (what === 'max') { if (win.isMaximized()) win.unmaximize(); else win.maximize(); }
+  else if (what === 'close') win.close(); // pasa por el mismo aviso de siempre (cerrar a la bandeja, etc.)
+  return win.isMaximized();
+});
 ipcMain.handle('settings:get', () => resolveIn(loadStore().settings));
 ipcMain.handle('settings:set', (_e, patch) => {
   const store = loadStore();
@@ -3462,6 +3475,9 @@ function createWindow() {
     backgroundColor: '#0f1115',
     title: 'Comptus',
     autoHideMenuBar: true,
+    // sin el marco de Windows: Comptus dibuja sus propios botones (minimizar, maximizar, cerrar) en el menú superior.
+    // El borde para cambiar el tamaño, la sombra y el acoplamiento a los lados de la pantalla se mantienen (thickFrame)
+    ...(process.platform === 'win32' ? { frame: false, thickFrame: true } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -3493,6 +3509,7 @@ function createWindow() {
   // Con un juego en marcha, cerrar la ventana solo la oculta: los atajos y el overlay siguen activos
   win.on('focus', () => { if (Date.now() - libLastRefresh > 45000 && !tracker.active) refreshLibrary(); }); // volver a Comptus tras un rato: se mira si cambió algo (GOG, Ubisoft, EA, Xbox…)
   win.on('closed', () => { if (!quitting) app.quit(); }); // las ventanas auxiliares ocultas (overlay, escucha del mando) no deben mantener Comptus vivo
+  for (const ev of ['maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) win.on(ev, () => { try { win.webContents.send('win:state', win.isMaximized()); } catch {} });
   win.on('close', (e) => {
     if (quitting) return;
     const toTray = !!tray && sysSettings().closeToTray;
