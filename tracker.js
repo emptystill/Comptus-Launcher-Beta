@@ -22,7 +22,9 @@ function powershell(script) {
   });
 }
 
+const winapi = require('./winapi');
 async function listProcesses() {
+  if (winapi.available()) { try { const l = winapi.processes(); if (l) return l; } catch { /* se prueba con PowerShell */ } } // directo, sin abrir PowerShell
   const out = (await powershell(LIST_SCRIPT)).trim();
   if (!out) return [];
   const data = JSON.parse(out);

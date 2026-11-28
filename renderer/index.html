@@ -40,6 +40,7 @@
         <button class="top-item" data-top="wish">Deseados<span class="top-count" data-count="wish"></span></button>
         <button class="top-item" data-top="free">Gratis<span class="top-count" data-count="free"></span></button>
         <button class="top-item" data-top="events">Eventos<span class="top-count" data-count="events"></span></button>
+        <button class="top-item" data-top="news">Novedades</button>
         <button class="top-item" data-top="community">Comunidad</button>
         <button class="top-item" data-top="stats">Estadísticas</button>
       </div>
@@ -80,6 +81,7 @@
     <section id="wishPage" class="stats-page hidden"></section>
     <section id="eventsPage" class="stats-page hidden"></section>
     <section id="communityPage" class="stats-page hidden"></section>
+    <section id="newsPage" class="stats-page hidden"></section>
     <section id="profilePage" class="stats-page profile-page hidden"></section>
   </main>
 
@@ -293,6 +295,9 @@
       <label class="lib"><input type="checkbox" id="sysSplash" /><span>Mostrar una pantalla de inicio con el nombre de Comptus al abrir</span></label>
       <label class="lib"><input type="checkbox" id="sysTray" /><span>Al cerrar la ventana, seguir en la bandeja del sistema</span></label>
       <p class="hint" id="sysMsg">Comptus siempre deja un icono en la bandeja: clic para abrirlo, clic derecho para buscar, abrir un juego reciente o salir.</p>
+      <div class="section-label">Modo juego</div>
+      <label class="lib"><input type="checkbox" id="sysPower" /><span>Poner Windows en «Alto rendimiento» mientras juegas</span></label>
+      <p class="hint" id="sysPowerMsg">Al abrir un juego desde Comptus cambia el plan de energía a «Alto rendimiento» (o «Máximo rendimiento» si tu Windows lo tiene) y al cerrarlo vuelve al que tenías.</p>
       <div class="section-label">Búsqueda rápida</div>
       <label class="lib"><input type="checkbox" id="sysSearch" /><span>Activar la búsqueda rápida con un atajo en todo Windows</span></label>
       <div class="hk-row"><span>Abrir la búsqueda rápida</span><input id="hkSearch" readonly /></div>

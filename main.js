@@ -11,6 +11,7 @@ const { findSteamPath, readLibraryFolders } = require('./scanners/steam');
 const { defaultManifestsDir: epicManifestsDir } = require('./scanners/epic');
 const { fetchInfo, cleanEdit } = require('./metadata');
 const { createTracker, gameDir: trackerGameDir, under: trackerUnder } = require('./tracker');
+const winapi = require('./winapi'); // llamadas directas a Windows (sin PowerShell): ventana activa, mandos, procesos, volumen
 const { translateText, explain } = require('./translate');
 const shots = require('./shots');
 const backup = require('./backup')
@@ -35,7 +36,7 @@ let win;
 let cache = [];
 let quitting = false;
 // Juego que abrimos desde el lanzador y sigue en ejecución (para el overlay)
-const tracker = createTracker({ onEnd: (g) => onGameEnd(g), onSeen: (g) => { sendGameState(g.id, 'running'); try { launchPopupRunning(g.id); } catch {} } });
+const tracker = createTracker({ onEnd: (g) => onGameEnd(g), onSeen: (g) => { sendGameState(g.id, 'running'); try { launchPopupRunning(g.id); } catch {} gameModeOn().catch(() => {}); } });
 let stopping = false;
 // Hay un juego realmente en marcha (visto y con procesos vivos), no solo «a la espera» de abrirse
 const gameRunning = () => { const a = tracker.active; return !!(a && a.seen && ((a.procs && a.procs.length) || (a.pids && a.pids.size))); };
@@ -1003,6 +1004,110 @@ async function checkCommunityNotify() {
 }
 ipcMain.handle('community:check', () => checkCommunityNotify());
 
+// ---------- Novedades de tus juegos (noticias oficiales de Steam) ----------
+// Caché en news-cache.json: { apps: { appid: { at, items } }, seen: [gid…], seeded }. Cada juego se vuelve a mirar cada 3 h.
+const newsMod = require('./news');
+const newsFile = () => path.join(app.getPath('userData'), 'news-cache.json');
+const NEWS_TTL = 3 * 3600 * 1000;
+const slimNews = (n) => { const { body, ...rest } = n; return rest; }; // a la interfaz no le hace falta el texto completo en las listas
+let newsMem = null, newsFeedBusy = null;
+function readNews() {
+  if (newsMem) return newsMem;
+  try { const j = JSON.parse(fs.readFileSync(newsFile(), 'utf8')); newsMem = { apps: j.apps || {}, seen: Array.isArray(j.seen) ? j.seen : [], seeded: !!j.seeded, tr: j.tr || {} }; }
+  catch { newsMem = { apps: {}, seen: [], seeded: false, tr: {} }; }
+  return newsMem;
+}
+let newsWriteT = null;
+function writeNews() { clearTimeout(newsWriteT); newsWriteT = setTimeout(() => { try { fs.writeFileSync(newsFile(), JSON.stringify(readNews())); } catch { /* sin permiso */ } }, 400); }
+async function newsForApp(appid, force) {
+  const db = readNews(), c = db.apps[appid];
+  const full = c && (!c.items.length || 'body' in c.items[0]); // las guardadas por la primera versión no tenían el texto completo
+  if (c && full && !force && Date.now() - c.at < NEWS_TTL) return c.items;
+  try {
+    const items = newsMod.parse(await getJson(newsMod.newsUrl(appid)), appid);
+    db.apps[appid] = { at: Date.now(), items }; writeNews();
+    return items;
+  } catch { return c ? c.items : null; } // sin conexión: lo último guardado
+}
+const newsLib = () => (libFresh && libFresh.lib) || readLibCache() || cache || [];
+// Novedades de los juegos que sigues (instalados o jugados hace poco), las más nuevas primero
+async function newsFeed(force) {
+  if (newsFeedBusy) return newsFeedBusy;
+  newsFeedBusy = (async () => {
+    const games = newsMod.pickGames(newsLib());
+    const out = [];
+    let i = 0;
+    const worker = async () => { while (i < games.length) { const g = games[i++]; const items = await newsForApp(g.appid, force); if (items) for (const n of items) out.push({ ...slimNews(n), gameId: g.id, game: g.name, installed: g.installed }); } };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    const db = readNews(), keep = new Set(games.map((g) => g.appid));
+    for (const k of Object.keys(db.apps)) if (!keep.has(k) && Date.now() - db.apps[k].at > 30 * 864e5) delete db.apps[k]; // juegos que ya no sigues
+    writeNews();
+    out.sort((a, b) => b.at - a.at);
+    return { items: out.slice(0, 300), games: games.length };
+  })();
+  try { return await newsFeedBusy; } finally { newsFeedBusy = null; }
+}
+ipcMain.handle('news:feed', async (_e, force) => { try { return { ok: true, ...(await newsFeed(!!force)) }; } catch { return { ok: false, items: [], games: 0 }; } });
+ipcMain.handle('news:game', async (_e, appid, force) => {
+  appid = String(appid || ''); if (!/^\d{1,10}$/.test(appid)) return { ok: false, items: [] };
+  const items = await newsForApp(appid, !!force);
+  return { ok: !!items, items: (items || []).map(slimNews) };
+});
+// Una noticia completa, en bloques para leerla dentro de Comptus (y su traducción si ya se hizo)
+ipcMain.handle('news:item', async (_e, appid, gid) => {
+  appid = String(appid || ''); gid = String(gid || ''); if (!/^\d{1,10}$/.test(appid)) return { ok: false };
+  let items = (readNews().apps[appid] || {}).items;
+  const hit = (items || []).find((x) => x.gid === gid);
+  if (!hit || !('body' in hit)) items = await newsForApp(appid, true);
+  const n = (items || []).find((x) => x.gid === gid);
+  if (!n) return { ok: false };
+  const tr = (readNews().tr || {})[gid];
+  return { ok: true, item: { ...slimNews(n), blocks: newsMod.toBlocks(n.body || '') }, tr: tr ? tr.texts : null };
+});
+// Traduce al español los textos de una noticia (por partes: la interfaz manda los bloques en tandas y va pintando)
+ipcMain.handle('news:translate', async (_e, gid, start, texts) => {
+  gid = String(gid || ''); start = Math.max(0, Number(start) || 0);
+  if (!Array.isArray(texts) || !gid) return { ok: false };
+  const { deeplKey } = loadStore().settings;
+  const out = []; let provider = '';
+  try {
+    for (const t of texts.slice(0, 40)) {
+      const s = String(t || '').slice(0, 5000);
+      if (!s.trim()) { out.push(''); continue; }
+      const r = await translateText(s, { from: 'en', to: 'es', deeplKey, getJson, postJson });
+      out.push(r.text); provider = r.provider;
+    }
+  } catch (e) {
+    if (out.length) saveTr(gid, start, out);
+    return { ok: false, error: explain(e, !!deeplKey), texts: out };
+  }
+  saveTr(gid, start, out);
+  return { ok: true, texts: out, provider };
+});
+function saveTr(gid, start, texts) {
+  const db = readNews(); db.tr = db.tr || {};
+  const cur = db.tr[gid] || { at: Date.now(), texts: [] };
+  texts.forEach((t, k) => { if (t) cur.texts[start + k] = t; }); cur.at = Date.now();
+  db.tr[gid] = cur;
+  const keys = Object.keys(db.tr); if (keys.length > 60) keys.sort((a, b) => db.tr[a].at - db.tr[b].at).slice(0, keys.length - 60).forEach((k) => delete db.tr[k]);
+  writeNews();
+}
+// Aviso cuando sale un parche de un juego instalado (la primera vez solo se anota lo que ya había)
+async function checkNewsNotify() {
+  try {
+    if (loadStore().settings.newsNotify === false) return 0;
+    const { items } = await newsFeed(false);
+    const db = readNews(), seen = new Set(db.seen);
+    const fresh = db.seeded ? items.filter((n) => n.patch && n.installed && !seen.has(n.gid) && Date.now() - n.at < 7 * 864e5) : [];
+    for (const n of items) seen.add(n.gid);
+    db.seen = [...seen].slice(-3000); db.seeded = true; writeNews();
+    const byGame = new Map(); for (const n of fresh) if (!byGame.has(n.gameId)) byGame.set(n.gameId, n);
+    for (const n of [...byGame.values()].slice(0, 4)) sendNotice('news', { title: `${n.game} se ha actualizado`, body: n.title }, 'open:news');
+    return byGame.size;
+  } catch (e) { if (process.env.COMPTUS_DEBUG) console.error('news check', e); return 0; }
+}
+ipcMain.handle('news:check', () => checkNewsNotify());
+
 // Avisos de juegos gratis nuevos (mientras Comptus esté abierto, también en la bandeja)
 const seenFile = () => path.join(app.getPath('userData'), 'free-seen.json');
 let freeNotifTimer = null;
@@ -1029,7 +1134,8 @@ ipcMain.handle('free:check', () => checkFreeNotify()); // (también lo usan las 
 function startFreeNotify() {
   clearInterval(freeNotifTimer);
   setTimeout(() => { checkFreeNotify(); checkEventNotify(); checkWishNotify(); checkCommunityNotify(); }, 30000);
-  freeNotifTimer = setInterval(() => { checkFreeNotify(); checkEventNotify(); checkWishNotify(); checkCommunityNotify(); }, 3 * 3600 * 1000);
+  setTimeout(() => checkNewsNotify(), 90000); // un poco después, para no juntarlo todo al abrir
+  freeNotifTimer = setInterval(() => { checkFreeNotify(); checkEventNotify(); checkWishNotify(); checkCommunityNotify(); checkNewsNotify(); }, 3 * 3600 * 1000);
 }
 
 // ---------- Espacio en disco ----------
@@ -1046,6 +1152,12 @@ async function startDiskScan(force) {
 }
 ipcMain.handle('disk:get', () => ({ sizes: diskStore().all(), scanning: diskStore().state().scanning }));
 ipcMain.handle('disk:scan', (_e, force) => { startDiskScan(!!force).catch(() => {}); return true; });
+// Espacio libre y total de los discos donde hay juegos (p. ej. ['C:', 'D:'])
+ipcMain.handle('disk:drives', (_e, roots) => (Array.isArray(roots) ? roots : []).slice(0, 26).map((r) => {
+  const root = String(r || '').slice(0, 2).toUpperCase();
+  if (!/^[A-Z]:$/.test(root)) return null;
+  try { const s = fs.statfsSync(root + '\\'); return { root, free: s.bavail * s.bsize, total: s.blocks * s.bsize }; } catch { return null; }
+}).filter(Boolean));
 
 // ---------- Ubicación, desinstalar y abrir el launcher ----------
 ipcMain.handle('game:openLocation', async (_e, id) => {
@@ -1481,6 +1593,7 @@ ipcMain.handle('system:power', (_e, action) => {
 ipcMain.handle('system:volume', (_e, dir, steps) => {
   const code = { up: 175, down: 174, mute: 173 }[dir]; if (process.platform !== 'win32' || !code) return { ok: false };
   const n = dir === 'mute' ? 1 : Math.max(1, Math.min(25, Math.floor(+steps || 5)));
+  if (winapi.available()) { try { winapi.pressKey(code, n); return { ok: true }; } catch { /* se prueba con PowerShell */ } }
   const ps = '$w=New-Object -ComObject WScript.Shell; 1..' + n + ' | ForEach-Object { $w.SendKeys([char]' + code + ') }';
   execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true }, () => {});
   return { ok: true };
@@ -2441,11 +2554,33 @@ const NAV_SCRIPT = "Add-Type -Namespace P -Name N -MemberDefinition '[DllImport(
   "if($lf){ if($now -ge $nl){ [Console]::Out.WriteLine('NAV|left'); [Console]::Out.Flush(); if($fl){$nl=$now+380;$fl=$false}else{$nl=$now+110} } } else { $nl=0;$fl=$true } " +
   "if($rt){ if($now -ge $nr){ [Console]::Out.WriteLine('NAV|right'); [Console]::Out.Flush(); if($fr){$nr=$now+380;$fr=$false}else{$nr=$now+110} } } else { $nr=0;$fr=$true } " +
   "if($c -eq 0){ Start-Sleep -Milliseconds 1000 } else { Start-Sleep -Milliseconds 40 } }"; // sin mando conectado basta mirar cada segundo (consultar mandos ausentes a 25 Hz gasta CPU)
-function stopNav() { try { if (navProc) navProc.kill(); } catch {} navProc = null; }
+let navTimer = null;
+function stopNav() { try { if (navProc) navProc.kill(); } catch {} navProc = null; clearTimeout(navTimer); navTimer = null; }
+// Lo mismo que NAV_SCRIPT, leyendo el mando directamente (sin PowerShell)
+function startNavDirect() {
+  let pa = null, pb = null, nu = 0, nd = 0, nl = 0, nr = 0, fu = true, fd = true, fl = true, fr = true;
+  const send = (k) => { if (overlay && !overlay.isDestroyed() && overlay.isVisible()) overlay.webContents.send('overlay:nav', k); };
+  const tick = () => {
+    let w = 0, ly = 0, lx = 0, c = 0;
+    for (let i = 0; i < 4; i++) { const s = winapi.pad(i, false); if (!s) continue; c++; w |= s.buttons; if (Math.abs(s.ly) > Math.abs(ly)) ly = s.ly; if (Math.abs(s.lx) > Math.abs(lx)) lx = s.lx; }
+    const now = Date.now(), combo = (w & 0x30) !== 0;
+    const a = (w & 0x1000) !== 0 && !combo, b = (w & 0x2000) !== 0 && !combo;
+    if (pa === null) { pa = a; pb = b; }
+    if (a && !pa) send('a'); if (b && !pb) send('b'); pa = a; pb = b;
+    const rep = (on, next, first, key, again) => { if (!on) return [0, true]; if (now >= next) { send(key); return [now + (first ? 380 : again), false]; } return [next, first]; };
+    [nu, fu] = rep((w & 1) !== 0 || ly > 16000, nu, fu, 'up', 140);
+    [nd, fd] = rep((w & 2) !== 0 || ly < -16000, nd, fd, 'down', 140);
+    [nl, fl] = rep((w & 4) !== 0 || lx < -16000, nl, fl, 'left', 110);
+    [nr, fr] = rep((w & 8) !== 0 || lx > 16000, nr, fr, 'right', 110);
+    navTimer = setTimeout(tick, c ? 40 : 1000); // sin mando conectado basta mirar cada segundo
+  };
+  tick();
+}
 function startNav() {
-  if (navProc || process.platform !== 'win32') return;
+  if (navProc || navTimer || process.platform !== 'win32') return;
+  if (winapi.padsSupported()) { startNavDirect(); return; }
   try {
-    navProc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(NAV_SCRIPT, 'utf16le').toString('base64')], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    navProc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', NAV_SCRIPT], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     navProc.stdout.on('data', (d) => {
       navBuf += d.toString('utf8'); let i;
       while ((i = navBuf.indexOf('\n')) >= 0) {
@@ -2481,16 +2616,37 @@ function xiScript(btns) {
     "if($cnt -ne $n){ $n=$cnt; [Console]::Out.WriteLine('PAD|'+$cnt); [Console]::Out.Flush() } " +
     "if($any -and -not $down){ [Console]::Out.WriteLine('COMBO'); [Console]::Out.Flush() } $down=$any; if($cnt -eq 0){ Start-Sleep -Milliseconds 1000 } else { Start-Sleep -Milliseconds 40 } }"; // sin mando conectado, cada segundo
 }
-function stopXi() { try { if (xiProc) xiProc.kill(); } catch {} xiProc = null; xiKey = null; xiCount = -1; }
+let xiTimer = null;
+function stopXi() { try { if (xiProc) xiProc.kill(); } catch {} xiProc = null; clearTimeout(xiTimer); xiTimer = null; xiKey = null; xiCount = -1; }
+// Lo mismo que xiScript, leyendo el mando directamente (sin PowerShell)
+function startXiDirect(btns) {
+  let mask = 0, lt = 0, rt = 0;
+  for (const b of btns) { if (b === 6) lt = 1; else if (b === 7) rt = 1; else if (XI_BITS[b]) mask |= XI_BITS[b]; }
+  const guide = btns.includes(16);
+  let down = false;
+  const tick = () => {
+    let any = false, cnt = 0;
+    for (let i = 0; i < 4; i++) {
+      const s = winapi.pad(i, guide); if (!s) continue; cnt++;
+      if ((s.buttons & mask) === mask && (!lt || s.lt > 100) && (!rt || s.rt > 100)) any = true;
+    }
+    if (cnt !== xiCount) { xiCount = cnt; dlog('mandos XInput conectados: ' + cnt); }
+    if (any && !down) padCombo('XInput');
+    down = any;
+    xiTimer = setTimeout(tick, cnt ? 40 : 1000); // sin mando conectado, cada segundo
+  };
+  tick();
+}
 function syncXi() {
   const m = padMode(), btns = m === 'custom' ? padBtns() : (PAD_PRESETS[m] || []);
   const key = m + ':' + btns.join(',');
   if (process.platform !== 'win32' || !overlayOn() || m === 'off' || !btns.length) return stopXi();
-  if (xiProc && xiKey === key) return;
+  if ((xiProc || xiTimer) && xiKey === key) return;
   stopXi();
+  if (winapi.padsSupported()) { xiKey = key; startXiDirect(btns); return; }
   try {
     xiKey = key;
-    xiProc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(xiScript(btns), 'utf16le').toString('base64')], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); lowPrioProc(xiProc);
+    xiProc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', xiScript(btns)], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); lowPrioProc(xiProc);
     xiProc.stdout.on('data', (d) => {
       xiBuf += d.toString('utf8'); let i;
       while ((i = xiBuf.indexOf('\n')) >= 0) {
@@ -2578,6 +2734,32 @@ ipcMain.handle('update:download', () => updater.download());
 ipcMain.handle('update:install', () => updater.install());
 
 // ---------- Sistema: bandeja, inicio con Windows y búsqueda rápida ----------
+// ---------- Modo juego: «Alto rendimiento» mientras juegas ----------
+const gamemode = require('./gamemode');
+let gmBusy = Promise.resolve();
+const gmQueue = (fn) => (gmBusy = gmBusy.then(fn, fn)); // de uno en uno (abrir y cerrar seguidos no se pisan)
+function gameModeOn() {
+  return gmQueue(async () => {
+    if (loadStore().settings.gameModePower === false || process.platform !== 'win32') return;
+    const target = await gamemode.perfScheme(); const cur = await gamemode.activeScheme();
+    if (!target || !cur || cur === target) return; // ya estaba en alto rendimiento: no se toca nada
+    if (await gamemode.setScheme(target)) {
+      const store = loadStore(); store.settings.gameModePrev = cur; saveStore(store); flushStore(true); // se guarda ya, por si Comptus se cierra a mitad de partida
+      dlog('modo juego: plan de energía → alto rendimiento');
+    }
+  });
+}
+function gameModeOff() {
+  return gmQueue(async () => {
+    const prev = loadStore().settings.gameModePrev; if (!prev) return;
+    await gamemode.setScheme(prev);
+    const store = loadStore(); delete store.settings.gameModePrev; saveStore(store);
+    dlog('modo juego: plan de energía devuelto');
+  });
+}
+ipcMain.handle('gamemode:get', async () => ({ power: loadStore().settings.gameModePower !== false, available: !!(await gamemode.perfScheme()) }));
+ipcMain.handle('gamemode:set', (_e, on) => { const store = loadStore(); store.settings.gameModePower = !!on; saveStore(store); if (!on) gameModeOff().catch(() => {}); return { ok: true }; });
+
 const sysSettings = () => {
   const s = loadStore().settings;
   return { startWithWindows: !!s.startWithWindows, startHidden: !!s.startHidden, closeToTray: !!s.closeToTray, quickSearch: s.quickSearch !== false, autoUpdate: s.autoUpdate !== false, freeNotify: s.freeNotify !== false, freeNotifyDlc: !!s.freeNotifyDlc, eventNotify: s.eventNotify !== false, wishNotify: s.wishNotify !== false, splash: s.splash !== false, nowPlaying: s.nowPlaying !== false };
@@ -2777,10 +2959,19 @@ function fgChanged(p, pid) {
   if (on) lastGameFg = Date.now();
   if (on !== fgGame) { fgGame = on; if (!on) lastGameFg = Date.now(); registerHotkeys(); }
 }
+let fgTimer = null;
 function startFgWatch() {
-  if (fgProc || process.platform !== 'win32' || !overlayOn()) return;
+  if (fgProc || fgTimer || process.platform !== 'win32' || !overlayOn()) return;
+  if (winapi.available()) { // directamente con Windows (sin PowerShell): cada 600 ms, avisa solo cuando cambia la ventana activa
+    let last = 'x';
+    const tick = () => { try { const f = winapi.foreground(); const p = (f && f.path) || null; if (p !== last) { last = p; fgChanged(p, (f && f.pid) || 0); } } catch {} };
+    fgTimer = setInterval(tick, 600); tick();
+    dlog('vigilante de ventana activa iniciado (directo, sin PowerShell)');
+    return;
+  }
+  dlog('sin acceso directo a Windows (' + winapi.error() + '): se usa PowerShell');
   try {
-    fgProc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(FG_LOOP, 'utf16le').toString('base64')], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); lowPrioProc(fgProc);
+    fgProc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', FG_LOOP], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); lowPrioProc(fgProc);
     dlog('vigilante de ventana activa iniciado');
     let errN = 0; fgProc.stderr.on('data', (d) => { if (!String(d).startsWith('#<') && errN++ < 3) dlog('PowerShell: ' + String(d).trim().slice(0, 300)); });
     fgProc.stdout.on('data', (d) => {
@@ -2790,7 +2981,7 @@ function startFgWatch() {
     fgProc.on('exit', (c) => { dlog('el vigilante de ventana activa terminó (código ' + c + ')'); fgProc = null; if (fgGame) { fgGame = false; registerHotkeys(); } });
   } catch (e) { dlog('no se pudo iniciar el vigilante: ' + e.message); fgProc = null; }
 }
-function stopFgWatch() { try { if (fgProc) fgProc.kill(); } catch {} fgProc = null; if (fgGame) { fgGame = false; registerHotkeys(); } }
+function stopFgWatch() { try { if (fgProc) fgProc.kill(); } catch {} fgProc = null; clearInterval(fgTimer); fgTimer = null; if (fgGame) { fgGame = false; registerHotkeys(); } }
 // El overlay es solo para juegos: si Comptus (el lanzador o el modo consola) es la ventana activa, no se abre
 const overlayShown = () => !!(overlay && !overlay.isDestroyed() && overlay.isVisible());
 const inGameNow = async () => {
@@ -2845,6 +3036,7 @@ function bringMainFront() {
 }
 function onGameEnd(g) {
   stopping = false;
+  gameModeOff().catch(() => {});
   logSession(g);
   // tiempo jugado: lo que estuvo abierto el juego (cualquiera de sus procesos), también si lo abriste fuera de Comptus
   try {
@@ -2870,10 +3062,10 @@ function onGameEnd(g) {
 
 ipcMain.handle('hotkeys:get', () => getHotkeys());
 ipcMain.handle('overlay:diag', () => [
-  'Vigilante de ventana activa: ' + (fgProc ? 'en marcha' : (process.platform === 'win32' ? 'PARADO' : 'solo Windows')),
+  'Vigilante de ventana activa: ' + (fgTimer ? 'en marcha (directo)' : fgProc ? 'en marcha (PowerShell)' : (process.platform === 'win32' ? 'PARADO' : 'solo Windows')),
   'Atajos activos ahora: ' + (fgGame ? 'sí (juego en primer plano)' : 'no (no hay juego en primer plano)'),
   'Overlay: ' + (hkState.overlay || '—'), 'Captura: ' + (hkState.shot || '—'),
-  'Mando (XInput): ' + (xiProc ? 'lector en marcha · ' + (xiCount < 0 ? 'sin datos aún' : xiCount + ' mando(s) conectado(s)') : 'parado') + ' · combinación: ' + padMode() + (padMode() === 'custom' ? ' (' + padBtns().join('+') + ')' : ''),
+  'Mando (XInput): ' + (xiTimer || xiProc ? 'lector en marcha' + (xiTimer ? ' (directo)' : ' (PowerShell)') + ' · ' + (xiCount < 0 ? 'sin datos aún' : xiCount + ' mando(s) conectado(s)') : 'parado') + ' · combinación: ' + padMode() + (padMode() === 'custom' ? ' (' + padBtns().join('+') + ')' : ''),
   'Juegos en la biblioteca: ' + cache.length + ' · seguimiento: ' + (tracker.active ? tracker.active.name : 'ninguno'),
   '', 'Últimos eventos:', ...fgLog.slice().reverse()].join('\n'));
 ipcMain.handle('hotkeys:set', (_e, patch) => {
@@ -2965,9 +3157,10 @@ ipcMain.handle('overlay:volume', (_e, dir) => new Promise((resolve) => {
   const vk = VOL_KEYS[dir];
   if (!vk || process.platform !== 'win32') return resolve({ ok: false, error: 'El volumen solo se puede cambiar desde Windows.' });
   const steps = dir === 'mute' ? 1 : 5;
+  if (winapi.available()) { try { winapi.pressKey(vk, steps); return resolve({ ok: true }); } catch { /* se prueba con PowerShell */ } }
   const script = 'Add-Type -TypeDefinition \'using System; using System.Runtime.InteropServices; public class KB { [DllImport("user32.dll")] public static extern void keybd_event(byte b, byte s, uint f, UIntPtr e); }\'\n'
     + `1..${steps} | ForEach-Object { [KB]::keybd_event(${vk}, 0, 0, [UIntPtr]::Zero); [KB]::keybd_event(${vk}, 0, 2, [UIntPtr]::Zero) }`;
-  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true, timeout: 8000 }, (err) => resolve(err ? { ok: false, error: 'No se pudo cambiar el volumen.' } : { ok: true }));
+  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script], { windowsHide: true, timeout: 8000 }, (err) => resolve(err ? { ok: false, error: 'No se pudo cambiar el volumen.' } : { ok: true }));
 }));
 ipcMain.handle('overlay:shot', () => takeScreenshot());
 ipcMain.handle('overlay:exit', async () => {
@@ -3156,7 +3349,7 @@ function allowSteamVideo() {
 app.whenReady().then(() => { if (!gotLock) return; if (!process.argv.includes('--oculto') && sysSettings().splash !== false) openSplash(); /* lo primero: que se vea cuanto antes */
   // El resto del arranque (copias, bandeja, ventana principal…) bloquea el hilo principal: se hace cuando la pantalla de inicio ya se ve (o a los 700 ms como máximo)
   let started = false;
-  const rest = () => { if (started) return; started = true; adoptInstallerMediaDir(); applyMediaRoot(); migrateAchIcons(); try { backup.autoBackup(app.getPath('userData')); } catch { /* sin copia automática */ } try { app.setAppUserModelId('com.mateo.gamelauncher'); } catch {} registerToastIdentity(); allowSteamVideo(); createTray(); createWindow(); if (storeRecovered) setTimeout(() => sendNotice('backup', { title: 'Datos recuperados', body: `Tu archivo de datos estaba dañado (posible apagón a mitad de guardar). Se recuperó la copia «${path.basename(storeRecovered)}».` }), 6000); registerHotkeys(); startFgWatch(); syncPadWatch(); startLibraryWatch(); if (sysSettings().startWithWindows) applyLoginItem(); else cleanLegacyLogin();
+  const rest = () => { if (started) return; started = true; adoptInstallerMediaDir(); applyMediaRoot(); migrateAchIcons(); if (loadStore().settings.gameModePrev) gameModeOff().catch(() => {}); try { backup.autoBackup(app.getPath('userData')); } catch { /* sin copia automática */ } try { app.setAppUserModelId('com.mateo.gamelauncher'); } catch {} registerToastIdentity(); allowSteamVideo(); createTray(); createWindow(); if (storeRecovered) setTimeout(() => sendNotice('backup', { title: 'Datos recuperados', body: `Tu archivo de datos estaba dañado (posible apagón a mitad de guardar). Se recuperó la copia «${path.basename(storeRecovered)}».` }), 6000); registerHotkeys(); startFgWatch(); syncPadWatch(); startLibraryWatch(); if (sysSettings().startWithWindows) applyLoginItem(); else cleanLegacyLogin();
   updater.start(); setTimeout(async () => { await autoSyncOwned().catch(() => {}); backgroundInfo().catch(() => {}); setTimeout(() => startDiskScan(false).catch(() => {}), 15000); startFreeNotify(); backgroundSgdb(); }, 4000); };
   if (splash) { afterSplash = rest; setTimeout(() => { afterSplash = null; rest(); }, 700); } else rest(); });
 app.on('window-all-closed', () => app.quit());

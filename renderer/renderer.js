@@ -244,6 +244,9 @@ function fmtBytes(b) {
   return Math.max(1, Math.round(b / 1024)) + ' KB';
 }
 let diskScanning = false;
+let diskKeep = []; // juegos que el usuario quiere conservar: no se proponen para liberar espacio
+let cleanAge = 6; // meses sin jugar para proponer desinstalar (0 = solo los que nunca se jugaron)
+const driveOf = (g) => { const m = /^([A-Za-z]:)/.exec(String(g.installPath || g.exe || '')); return m ? m[1].toUpperCase() : null; };
 function applyDisk(sizes) {
   if (sizes) for (const g of state.games) { const b = sizes[g.id]; if (Number.isFinite(b)) g.diskBytes = b; }
 }
@@ -368,7 +371,7 @@ function visibleGames() {
     // ...ni cuando hay algún filtro del panel activo (así «Todos» muestra de verdad todos)
     if (onlyInstalled && state.filter === 'all' && activeFilterCount() === 0 && g.installed === false) return false;
     switch (state.filter) {
-      case 'all': case 'collections': case 'stats': case 'free': case 'events': case 'wish': case 'community': return true; // en «colecciones» la lista lateral muestra todos
+      case 'all': case 'collections': case 'stats': case 'free': case 'events': case 'wish': case 'community': case 'news': return true; // en «colecciones» la lista lateral muestra todos
       case 'favorites': return g.favorite;
       case 'recent': return !!g.lastPlayed;
       case 'notinstalled': return g.installed === false;
@@ -381,7 +384,7 @@ function visibleGames() {
     }
   });
   if (q) list = list.filter((g) => g.name.toLowerCase().includes(q) || gameTags(g).some((t) => t.toLowerCase().includes(q)));
-  if (state.filter !== 'collections' && state.filter !== 'stats' && state.filter !== 'free' && state.filter !== 'events' && state.filter !== 'wish' && state.filter !== 'community') list = list.filter(matchesFilters);
+  if (state.filter !== 'collections' && state.filter !== 'stats' && state.filter !== 'free' && state.filter !== 'events' && state.filter !== 'wish' && state.filter !== 'community' && state.filter !== 'news') list = list.filter(matchesFilters);
 
   const by = {
     name: (a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }),
@@ -725,7 +728,7 @@ $('#statsBtn').onclick = () => { state.filter = state.filter === 'stats' ? 'all'
 
 // ---------- Menú superior (estilo Steam) ----------
 // BIBLIOTECA queda subrayada en todo lo que es tu biblioteca: página principal, favoritos, bibliotecas, colecciones y la ficha de un juego
-const TOP_PAGES = ['wish', 'free', 'events', 'community', 'stats', 'profile'];
+const TOP_PAGES = ['wish', 'free', 'events', 'news', 'community', 'stats', 'profile'];
 const inCollView = () => state.filter === 'collections' || state.filter.startsWith('col:'); // todas las colecciones o una de ellas
 function syncTopNav() {
   const cur = state.detailId ? 'all' : TOP_PAGES.includes(state.filter) ? state.filter : inCollView() ? 'collections' : 'all';
@@ -1153,7 +1156,52 @@ async function renderStats() {
   });
   const rescan = el('button', null, diskScanning ? 'Midiendo…' : 'Recalcular tamaños'); rescan.type = 'button'; rescan.disabled = diskScanning;
   rescan.onclick = () => { diskScanning = true; window.api.diskScan(true); renderStats(); };
-  diskBody.append(dTiles, srcRows, el('div', 'section-label', 'Los que más ocupan'), topRows, rescan);
+  // Discos: espacio libre de cada uno donde hay juegos
+  const drivesBox = el('div', 'sx-drives');
+  const roots = [...new Set(sized.map(driveOf).filter(Boolean))].sort();
+  if (roots.length && window.api.diskDrives) window.api.diskDrives(roots).then((list) => {
+    drivesBox.replaceChildren(...list.map((d) => {
+      const used = d.total - d.free, pct = d.total ? used / d.total : 0;
+      const games = sized.filter((g) => driveOf(g) === d.root).reduce((n, g) => n + g.diskBytes, 0);
+      const row = el('div', 'sx-drive' + (pct > 0.9 ? ' full' : ''));
+      const bar = el('div', 'sx-drive-bar'); const fillG = el('i', 'g'); const fillO = el('i', 'o');
+      fillG.style.width = (d.total ? (games / d.total) * 100 : 0) + '%'; fillO.style.width = (d.total ? (Math.max(0, used - games) / d.total) * 100 : 0) + '%';
+      bar.append(fillG, fillO);
+      row.append(el('b', null, 'Disco ' + d.root), el('span', 'hint', `${fmtBytes(d.free)} libres de ${fmtBytes(d.total)} · juegos: ${fmtBytes(games)}`), bar);
+      return row;
+    }));
+  }).catch(() => {});
+  // Para liberar espacio: instalados de más de 1 GB que llevas tiempo sin abrir
+  const clean = el('div', 'sx-clean');
+  const drawClean = () => {
+    const limit = Date.now() - cleanAge * 30.44 * 864e5;
+    const list = sized.filter((g) => g.diskBytes >= 1073741824 && !diskKeep.includes(g.id) && (cleanAge === 0 ? !g.lastPlayed : (!g.lastPlayed || g.lastPlayed < limit)));
+    const sum = list.reduce((n, g) => n + g.diskBytes, 0);
+    const sel = document.createElement('select');
+    for (const [v, l] of [[3, 'Sin jugar en 3 meses'], [6, 'Sin jugar en 6 meses'], [12, 'Sin jugar en un año'], [0, 'Nunca jugados']]) sel.append(Object.assign(document.createElement('option'), { value: v, textContent: l }));
+    sel.value = String(cleanAge);
+    sel.onchange = () => { cleanAge = Number(sel.value); window.api.setSettings({ cleanAge }); drawClean(); };
+    const head = el('div', 'sx-clean-head');
+    head.append(el('b', null, list.length ? `Podrías liberar ${fmtBytes(sum)}` : 'Nada que liberar'), sel);
+    const rows = list.slice(0, 30).map((g) => {
+      const row = el('div', 'sx-clean-row');
+      const name = el('button', 'sx-clean-name', g.name); name.type = 'button'; name.title = 'Abrir la página del juego'; name.onclick = () => openDetail(g.id);
+      const when = g.lastPlayed ? formatLastPlayed(g.lastPlayed).replace('Jugado ', 'Jugado ') : 'Nunca jugado';
+      const un = el('button', 'small', '[[trash]] Desinstalar'); un.type = 'button'; un.onclick = () => uninstallGame(g);
+      const keep = el('button', 'ghost small', 'Mantener'); keep.type = 'button'; keep.title = 'No volver a proponerlo';
+      keep.onclick = () => { diskKeep = [...diskKeep, g.id].slice(-500); window.api.setSettings({ diskKeep }); drawClean(); };
+      const meta = el('span', 'hint', `${fmtBytes(g.diskBytes)} · ${when}${driveOf(g) ? ' · ' + driveOf(g) : ''}`);
+      const txt = el('div', 'sx-clean-t'); txt.append(name, meta);
+      row.append(txt, un, keep);
+      return row;
+    });
+    const foot = [];
+    if (list.length > 30) foot.push(el('p', 'hint', `Y ${list.length - 30} más.`));
+    if (diskKeep.length) { const r = el('button', 'ghost small', `Volver a proponer los ${diskKeep.length} que marcaste para mantener`); r.type = 'button'; r.onclick = () => { diskKeep = []; window.api.setSettings({ diskKeep }); drawClean(); }; foot.push(r); }
+    clean.replaceChildren(head, ...rows, ...foot);
+  };
+  drawClean();
+  diskBody.append(dTiles, drivesBox, el('div', 'section-label', 'Para liberar espacio'), el('p', 'hint', 'Juegos instalados de más de 1 GB que llevas tiempo sin abrir. «Desinstalar» abre el desinstalador oficial de su tienda (allí confirmas); «Mantener» lo quita de esta lista.'), clean, srcRows, el('div', 'section-label', 'Los que más ocupan'), topRows, rescan);
   if (!sized.length) diskBody.append(note(diskScanning ? 'Midiendo las carpetas de tus juegos… puede tardar unos minutos la primera vez.' : 'Aún no hay tamaños medidos: Comptus los calcula en segundo plano unos segundos después de abrir.'));
   const diskCard = card('Espacio en disco', diskBody); diskCard.classList.add('wide');
   const grid2 = el('div', 'stats-grid');
@@ -1502,6 +1550,186 @@ function renderCommunity() {
 }
 window.api.onOpenCommunity && window.api.onOpenCommunity(() => { state.filter = 'community'; state.detailId = null; render(); });
 
+// ---------- Novedades de tus juegos (anuncios y parches oficiales publicados en Steam) ----------
+let nwData = null, nwLoading = false, nwMode = 'all', nwShow = 40, newsNotify = true;
+const nwGame = new Map(); // appid -> { at, items } para la ficha del juego
+const steamAppOf = (g) => (g.source === 'steam' && g.appid ? String(g.appid) : g.info && g.info.source === 'steam' && g.info.appid ? String(g.info.appid) : null);
+function nwWhen(t) {
+  const d = Math.floor((Date.now() - t) / 864e5);
+  if (d <= 0) return 'Hoy'; if (d === 1) return 'Ayer'; if (d < 7) return `Hace ${d} días`;
+  return new Date(t).toLocaleDateString('es', { day: 'numeric', month: 'short', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+}
+async function loadNews(force) {
+  if (!window.api.newsFeed || nwLoading) return;
+  nwLoading = true; if (state.filter === 'news' && !state.detailId) renderNews();
+  try { const d = await window.api.newsFeed(!!force); if (d && d.ok) nwData = { items: d.items || [], games: d.games || 0, at: Date.now() }; } catch { /* sin conexión */ }
+  nwLoading = false;
+  if (state.filter === 'news' && !state.detailId) renderNews();
+}
+function newsCard(n, withGame) {
+  const c = el('button', 'nw-card'); c.type = 'button'; c.title = 'Abrir la noticia completa en Steam';
+  c.title = 'Leer la noticia'; c.onclick = () => openNewsReader(n);
+  // sin imagen propia: la cabecera del juego en Steam
+  const src = n.image || `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${n.appid}/header.jpg`;
+  const im = el('img', 'nw-img' + (n.image ? '' : ' fb')); im.loading = 'lazy'; im.alt = ''; im.src = src; im.onerror = () => { im.remove(); c.classList.add('noimg'); }; c.append(im);
+  const t = el('div', 'nw-t');
+  const top = el('div', 'nw-top');
+  if (withGame && n.game) top.append(el('span', 'nw-game', n.game));
+  if (n.patch) top.append(el('span', 'nw-pill', 'Parche'));
+  top.append(el('span', 'nw-when', nwWhen(n.at)));
+  t.append(top, el('div', 'nw-title', n.title));
+  if (n.summary) t.append(el('div', 'nw-sum', n.summary));
+  c.append(t);
+  return c;
+}
+function renderNews() {
+  const box = $('#newsPage');
+  const head = el('div', 'fr-head'); head.append(el('h1', null, 'Novedades'));
+  const rf = el('button', 'ghost small', nwLoading ? 'Actualizando…' : '[[refresh]] Actualizar'); rf.disabled = nwLoading; rf.onclick = () => loadNews(true);
+  head.append(el('span', 'page-fill'), rf);
+  const info = el('p', 'hint', 'Anuncios y notas de parche que publican los estudios de tus juegos instalados y de los que has jugado en los últimos meses. Salen de Steam, así que también aparecen los de otras tiendas que tienen página allí. Al pulsar una noticia se abre completa.');
+  const tabs = el('div', 'ach-tabs');
+  for (const [m, label] of [['all', 'Todo'], ['patch', 'Solo parches'], ['inst', 'Solo instalados']]) {
+    const b = el('button', 'ghost small' + (nwMode === m ? ' on' : ''), label); b.type = 'button';
+    b.onclick = () => { nwMode = m; nwShow = 40; renderNews(); }; tabs.append(b);
+  }
+  const nt = el('label', 'lib nw-notify'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = newsNotify;
+  cb.onchange = () => { newsNotify = cb.checked; window.api.setSettings({ newsNotify }); };
+  nt.append(cb, el('span', null, 'Avisarme cuando se actualice un juego que tengo instalado'));
+  const all = nwData ? nwData.items : [];
+  const list = all.filter((n) => (nwMode === 'patch' ? n.patch : nwMode === 'inst' ? n.installed : true));
+  const grid = el('div', 'nw-grid');
+  for (const n of list.slice(0, nwShow)) grid.append(newsCard(n, true));
+  const sec = el('section', 'fr-sec');
+  if (list.length) sec.append(grid);
+  else sec.append(el('p', 'hint', !nwData ? (nwLoading ? 'Buscando las novedades de tus juegos…' : 'Cargando…') : all.length ? 'No hay novedades en este apartado.' : nwData.games ? 'Tus juegos no han publicado novedades últimamente.' : 'No hay juegos instalados ni jugados hace poco con página en Steam.'));
+  if (list.length > nwShow) { const more = el('button', 'ghost', `Ver más (${list.length - nwShow})`); more.type = 'button'; more.onclick = () => { nwShow += 40; renderNews(); }; sec.append(more); }
+  const y = box.scrollTop;
+  box.replaceChildren(head, info, tabs, nt, sec);
+  box.scrollTop = y;
+}
+// Ficha del juego: sus últimas novedades
+function fillGameNews(g, body) {
+  const appid = steamAppOf(g); if (!appid) return;
+  const paint = (items) => {
+    if (!body.isConnected && body.dataset.done) return;
+    body.dataset.done = '1';
+    if (!items) { body.replaceChildren(el('p', 'hint', 'No se pudieron cargar las novedades.')); return; }
+    if (!items.length) { body.replaceChildren(el('p', 'hint', 'Este juego no ha publicado novedades en Steam.')); return; }
+    const list = el('div', 'nw-list'); for (const n of items.slice(0, 5)) list.append(newsCard(n, false));
+    body.replaceChildren(list);
+  };
+  const c = nwGame.get(appid);
+  if (c) { paint(c.items); if (Date.now() - c.at < 1800000) return; } else body.replaceChildren(el('p', 'hint', 'Cargando…'));
+  window.api.newsGame(appid, false).then((r) => { const items = r && r.ok ? r.items : (c ? c.items : null); if (items) nwGame.set(appid, { at: Date.now(), items }); if (body.isConnected) paint(items); }).catch(() => { if (!c && body.isConnected) paint(null); });
+}
+window.api.onOpenNews && window.api.onOpenNews(() => { state.filter = 'news'; state.detailId = null; render(); });
+
+// ---------- Lector de noticias: la noticia completa dentro de Comptus ----------
+// La noticia llega en bloques (main/news.js toBlocks) y se dibuja con elementos, nunca con HTML de fuera.
+let nrState = null; // { n, item, units, tr, showTr, busy, err, prog }
+function nrUnits(item) { // textos traducibles, en orden: título y cada bloque con texto (cada elemento de lista por separado)
+  const runsText = (rs) => rs.map((r) => r.text).join('').trim();
+  const u = [item.title];
+  for (const b of item.blocks) {
+    if (b.runs) u.push(runsText(b.runs));
+    else if (b.t === 'list') for (const it of b.items) u.push(runsText(it));
+  }
+  return u;
+}
+function nrRuns(parent, runs, plain) {
+  if (plain != null) { parent.append(document.createTextNode(plain)); return; }
+  for (const r of runs) {
+    let node = document.createTextNode(r.text);
+    for (const [k, tag] of [['s', 's'], ['u', 'u'], ['i', 'em'], ['b', 'strong']]) if (r[k]) { const w = document.createElement(tag); w.append(node); node = w; }
+    if (r.href) { const a = el('a', 'nr-link'); a.href = '#'; a.title = r.href; a.onclick = (e) => { e.preventDefault(); window.api.openLink(r.href); }; a.append(node); node = a; }
+    parent.append(node);
+  }
+}
+function nrPaint() {
+  const S = nrState; if (!S) return;
+  const box = document.querySelector('#newsReader .nr-box'); if (!box) return;
+  const n = S.n, item = S.item;
+  const tr = S.showTr && S.tr ? S.tr : null, T = (k) => (tr && tr[k] && tr[k].trim() ? tr[k] : null);
+  const bar = el('div', 'nr-bar');
+  const back = el('button', 'ghost small', '[[arrowLeft]] Volver'); back.type = 'button'; back.onclick = closeNewsReader;
+  bar.append(back, el('span', 'page-fill'));
+  if (item && item.blocks.length) {
+    const done = S.tr && S.units && S.units.every((u, k) => !u || (S.tr[k] != null));
+    const tb = el('button', 'ghost small', S.busy ? `Traduciendo… ${S.prog || 0}%` : S.showTr && S.tr ? 'Ver original' : done ? 'Ver en español' : '[[globe]] Traducir al español');
+    tb.type = 'button'; tb.disabled = !!S.busy;
+    tb.onclick = () => { if (S.showTr && S.tr) { S.showTr = false; nrPaint(); } else if (done) { S.showTr = true; nrPaint(); } else nrTranslate(); };
+    bar.append(tb);
+  }
+  const st = el('button', 'small', '[[globe]] Abrir en Steam'); st.type = 'button'; st.onclick = () => window.api.openLink(n.url);
+  bar.append(st);
+  const body = el('article', 'nr-body');
+  const head = el('div', 'nr-head');
+  const meta = el('div', 'nw-top');
+  if (n.game) meta.append(el('span', 'nw-game', n.game));
+  if (n.patch) meta.append(el('span', 'nw-pill', 'Parche'));
+  meta.append(el('span', 'nw-when', new Date(n.at).toLocaleDateString('es', { day: 'numeric', month: 'long', year: 'numeric' })));
+  head.append(meta, el('h1', 'nr-title', T(0) || n.title));
+  body.append(head);
+  if (S.err) body.append(el('p', 'nr-err', S.err));
+  if (!item) { body.append(el('p', 'hint', S.loadErr ? 'No se pudo cargar la noticia. Prueba a abrirla en Steam.' : 'Cargando…')); box.replaceChildren(bar, body); return; }
+  if (!item.blocks.length) body.append(el('p', 'hint', 'Esta noticia no tiene texto que mostrar aquí. Ábrela en Steam para verla completa.'));
+  let k = 1, firstImg = true;
+  for (const b of item.blocks) {
+    if (b.t === 'h') { const h = el(['h2', 'h2', 'h3', 'h4'][b.n] || 'h3', 'nr-h'); nrRuns(h, b.runs, T(k++)); body.append(h); }
+    else if (b.t === 'p') { const p = el('p'); nrRuns(p, b.runs, T(k++)); body.append(p); }
+    else if (b.t === 'quote') { const q = el('blockquote'); nrRuns(q, b.runs, T(k++)); body.append(q); }
+    else if (b.t === 'list') { const l = el(b.ol ? 'ol' : 'ul'); for (const it of b.items) { const li = el('li'); nrRuns(li, it, T(k++)); l.append(li); } body.append(l); }
+    else if (b.t === 'img') { const im = el('img', 'nr-img' + (firstImg ? ' first' : '')); firstImg = false; im.loading = 'lazy'; im.alt = ''; im.src = b.src; im.onerror = () => im.remove(); body.append(im); }
+    else if (b.t === 'yt') { const v = el('button', 'nr-yt'); v.type = 'button'; v.title = 'Ver el vídeo en YouTube'; const im = el('img'); im.alt = ''; im.loading = 'lazy'; im.src = `https://i.ytimg.com/vi/${b.id}/hqdefault.jpg`; v.append(im, el('span', 'nr-play', '▶')); v.onclick = () => window.api.openLink(`https://www.youtube.com/watch?v=${b.id}`); body.append(v); }
+    else if (b.t === 'link') { const a = el('button', 'ghost small nr-dl', '[[globe]] ' + b.text); a.type = 'button'; a.onclick = () => window.api.openLink(b.href); body.append(a); }
+    else if (b.t === 'code') body.append(el('pre', 'nr-code', b.text));
+    else if (b.t === 'hr') body.append(el('hr'));
+  }
+  if (tr) body.append(el('p', 'hint nr-trnote', 'Traducción automática. Puede tener errores; el original está en «Ver original».'));
+  const y = box.scrollTop;
+  box.replaceChildren(bar, body);
+  box.scrollTop = y;
+}
+async function nrTranslate() {
+  const S = nrState; if (!S || !S.item || S.busy) return;
+  S.units = S.units || nrUnits(S.item); S.tr = S.tr || [];
+  S.busy = true; S.err = ''; S.showTr = true; S.prog = 0; nrPaint();
+  const gid = S.n.gid, total = S.units.length;
+  for (let i = 0; i < total; i += 8) {
+    if (nrState !== S) return; // se cerró el lector
+    const need = S.units.slice(i, i + 8).some((u, k) => u && S.tr[i + k] == null);
+    if (need) {
+      const r = await window.api.newsTranslate(gid, i, S.units.slice(i, i + 8).map((u, k) => (S.tr[i + k] != null ? '' : u)));
+      const got = (r && r.texts) || [];
+      got.forEach((t, k) => { if (t || !S.units[i + k]) S.tr[i + k] = t || ''; });
+      if (!r || !r.ok) { S.err = (r && r.error) || 'No se pudo traducir.'; break; }
+    }
+    S.prog = Math.round(Math.min(100, ((i + 8) / total) * 100)); nrPaint();
+  }
+  S.busy = false; if (nrState === S) nrPaint();
+}
+async function openNewsReader(n) {
+  closeNewsReader();
+  const wrap = el('div', 'nr-back'); wrap.id = 'newsReader';
+  const box = el('div', 'nr-box'); box.tabIndex = -1;
+  wrap.append(box);
+  wrap.onclick = (e) => { if (e.target === wrap) closeNewsReader(); };
+  document.body.append(wrap);
+  nrState = { n, item: null, units: null, tr: null, showTr: false, busy: false, err: '' };
+  const S = nrState;
+  nrPaint(); box.focus();
+  try {
+    const r = await window.api.newsItem(n.appid, n.gid);
+    if (nrState !== S) return;
+    if (r && r.ok) { S.item = r.item; S.units = nrUnits(r.item); if (Array.isArray(r.tr)) { S.tr = r.tr; S.showTr = S.units.every((u, k) => !u || S.tr[k] != null); } }
+    else S.loadErr = true;
+  } catch { S.loadErr = true; }
+  nrPaint();
+}
+function closeNewsReader() { const w = $('#newsReader'); if (w) w.remove(); nrState = null; }
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#newsReader')) { e.preventDefault(); e.stopPropagation(); closeNewsReader(); } }, true);
+
 // ---------- Render ----------
 // Portadas ya vistas: se guardan las cargadas (para que al volver a una biblioteca salgan al instante, sin el blanco de la
 // carga diferida) y las que fallaron (para poner la letra directamente sin volver a pedirlas por internet)
@@ -1821,12 +2049,13 @@ function render() {
   const inEvents = state.filter === 'events' && !inDetail;
   const inWish = state.filter === 'wish' && !inDetail;
   const inCommunity = state.filter === 'community' && !inDetail;
+  const inNews = state.filter === 'news' && !inDetail;
   const inProfile = state.filter === 'profile' && !inDetail;
   { // transición suave al entrar a otro apartado
     const key = `${state.filter}|${state.detailId || ''}`;
     if (key !== lastViewKey) {
       const first = lastViewKey === null; lastViewKey = key;
-      if (!first) playIn(inDetail ? '#detail' : inStats ? '#statsPage' : inFree ? '#freePage' : inWish ? '#wishPage' : inEvents ? '#eventsPage' : inCommunity ? '#communityPage' : inProfile ? '#profilePage' : '#grid');
+      if (!first) playIn(inDetail ? '#detail' : inStats ? '#statsPage' : inFree ? '#freePage' : inWish ? '#wishPage' : inEvents ? '#eventsPage' : inCommunity ? '#communityPage' : inNews ? '#newsPage' : inProfile ? '#profilePage' : '#grid');
     }
   }
   $('#profilePage').classList.toggle('hidden', !inProfile);
@@ -1835,16 +2064,18 @@ function render() {
   $('#eventsPage').classList.toggle('hidden', !inEvents);
   $('#wishPage').classList.toggle('hidden', !inWish);
   $('#communityPage').classList.toggle('hidden', !inCommunity);
-  updatePageTitle(inDetail || inStats || inFree || inEvents || inWish || inCommunity || inProfile);
+  $('#newsPage').classList.toggle('hidden', !inNews);
+  updatePageTitle(inDetail || inStats || inFree || inEvents || inWish || inCommunity || inNews || inProfile);
   if (!inDetail) destroyTrailer();
-  document.querySelector('.toolbar').classList.toggle('hidden', inDetail || inFree || inEvents || inWish || inCommunity || inStats || inProfile);
+  document.querySelector('.toolbar').classList.toggle('hidden', inDetail || inFree || inEvents || inWish || inCommunity || inNews || inStats || inProfile);
   document.querySelector('.toolbar').classList.toggle('stats-mode', inStats);
   syncTopNav();
   $('#statsBtn').classList.toggle('on', inStats);
   $('#detail').classList.toggle('hidden', !inDetail);
-  document.body.classList.toggle('no-cards', inDetail || inStats || inFree || inEvents || inWish || inCommunity || inProfile); // sin portadas: se oculta el deslizador de tamaño
+  document.body.classList.toggle('no-cards', inDetail || inStats || inFree || inEvents || inWish || inCommunity || inNews || inProfile); // sin portadas: se oculta el deslizador de tamaño
   if (inProfile) { grid.classList.add('hidden'); $('#empty').classList.add('hidden'); renderProfile(); return; }
   if (inStats) { grid.classList.add('hidden'); $('#empty').classList.add('hidden'); renderStats(); return; }
+  if (inNews) { grid.classList.add('hidden'); $('#empty').classList.add('hidden'); renderNews(); if (!nwLoading && (!nwData || Date.now() - nwData.at > 1800000)) loadNews(false); return; }
   if (inCommunity) { grid.classList.add('hidden'); $('#empty').classList.add('hidden'); renderCommunity(); if (!cmLoading && (!cmData || Date.now() - cmData.at > 600000)) loadCommunity(false); return; }
   if (inEvents) { grid.classList.add('hidden'); $('#empty').classList.add('hidden'); renderEvents(); if (!evLoading && (!evData || Date.now() - evData.at > 3600000)) loadEvents(false); return; }
   if (inWish) { grid.classList.add('hidden'); $('#empty').classList.add('hidden'); renderWish(); if (!wishLoading && (!wishData || Date.now() - wishData.updated > 3600000)) loadWish(false); return; }
@@ -2784,6 +3015,19 @@ function renderDetail() {
     fillAchievements(g, achBody);
   }
 
+  // --- Novedades del juego (anuncios y parches publicados en Steam) ---
+  if (steamAppOf(g)) {
+    const nw = el('div', 'panel');
+    const nwHead = el('div', 'panel-head'); nwHead.append(el('h3', null, 'Novedades'));
+    const allNews = el('button', 'ghost small', 'Ver todas en Steam'); allNews.type = 'button';
+    allNews.onclick = () => window.api.openLink(`https://store.steampowered.com/news/app/${steamAppOf(g)}`);
+    nwHead.append(allNews);
+    const nwBody = el('div');
+    nw.append(nwHead, nwBody);
+    mainCol.append(nw);
+    fillGameNews(g, nwBody);
+  }
+
   // --- Tráiler + capturas de la tienda (después de los logros) ---
   mainCol.append(trailerPanel(g));
 
@@ -2811,7 +3055,6 @@ function renderDetail() {
   };
   ta.onblur = () => { clearTimeout(t); g.notes = ta.value; window.api.setCustom(g.id, { notes: ta.value }); };
   notesPanel.append(ta);
-  mainCol.append(notesPanel);
 
   const details = el('div', 'panel');
   details.append(el('h3', null, 'Detalles'));
@@ -2856,7 +3099,7 @@ function renderDetail() {
     };
     details.append(refresh);
   }
-  sideCol.append(details, mine);
+  sideCol.append(details, mine, notesPanel); // notas a la derecha, debajo de «Mis capturas»
 
   body.append(mainCol, sideCol);
   box.replaceChildren(hero, bar, body);
@@ -4629,12 +4872,14 @@ async function refreshSystem() {
     $('#updAuto').checked = st.autoUpdate !== false;
     $('#sysEvent').checked = st.eventNotify !== false; $('#sysWish').checked = st.wishNotify !== false; $('#sysMusic').checked = st.nowPlaying !== false; $('#sysFree').checked = st.freeNotify !== false; $('#sysFreeDlc').checked = !!st.freeNotifyDlc; $('#sysFreeDlc').disabled = st.freeNotify === false;
     if (window.api.updateState) window.api.updateState().then(paintUpdate).catch(() => {});
+    if (window.api.gameModeGet) window.api.gameModeGet().then((g) => { $('#sysPower').checked = g.power; $('#sysPower').disabled = !g.available; if (!g.available) $('#sysPowerMsg').textContent = 'Este PC no tiene el plan «Alto rendimiento» (pasa en algunos portátiles): no se puede usar.'; }).catch(() => {});
     $('#sysStart').title = st.packaged ? '' : 'Solo funciona en la versión instalada o portable (no al ejecutar desde el código)';
   } catch { /* sin acceso */ }
 }
 for (const [id, key] of [['sysStart', 'startWithWindows'], ['sysSplash', 'splash'], ['sysHidden', 'startHidden'], ['sysTray', 'closeToTray'], ['sysSearch', 'quickSearch'], ['sysFree', 'freeNotify'], ['sysFreeDlc', 'freeNotifyDlc'], ['sysEvent', 'eventNotify'], ['sysWish', 'wishNotify'], ['sysMusic', 'nowPlaying']]) {
   $('#' + id).onchange = async (e) => { await window.api.systemSet({ [key]: e.target.checked }); refreshSystem(); };
 }
+$('#sysPower').onchange = async (e) => { await window.api.gameModeSet(e.target.checked); toast(e.target.checked ? 'Alto rendimiento al jugar: activado' : 'Alto rendimiento al jugar: desactivado'); };
 // Actualizaciones
 function paintUpdate(u) {
   if (!u) return;
@@ -4779,6 +5024,8 @@ window.api.gameState().then(applyRunState).catch(() => {});
   cardView = s && (s.cardView === 'details' || s.cardView === 'list') ? s.cardView : 'grid'; paintViewBtn();
   $('#cardShape').value = cardShape; $('#hideNames').checked = hideNames; applyShape();
   sizeAnim = !(s && s.sizeAnim === false); $('#sizeAnim').checked = sizeAnim;
+  newsNotify = !(s && s.newsNotify === false);
+  diskKeep = Array.isArray(s && s.diskKeep) ? s.diskKeep.slice(-500) : []; cleanAge = s && [0, 3, 6, 12].includes(s.cleanAge) ? s.cleanAge : 6;
   if (s && s.background) bg = { ...bg, ...s.background };
   if (window.__diceRestore) window.__diceRestore(s);
   freeCountrySel = (s && s.freeCountry) || '';

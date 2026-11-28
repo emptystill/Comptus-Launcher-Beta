@@ -158,7 +158,7 @@ function createMixer({ spawnFn = spawn, platform = process.platform, idleMs = 12
     ready = { promise, resolve };
     lastError = '';
     try {
-      child = spawnFn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(PS, 'utf16le').toString('base64')], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+      child = spawnFn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PS], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
       child.stdout.on('data', (d) => { buf += d.toString('utf8'); let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); onLine(l); } });
       child.on('exit', () => { if (ready) ready.resolve(false); child = null; ready = null; for (const q of queue.splice(0)) q.resolve({ ok: false, error: lastError || 'el mezclador se cerró' }); });
       child.on('error', (e) => { lastError = e.message; if (ready) ready.resolve(false); });

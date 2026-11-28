@@ -25,7 +25,7 @@
     saveNotes(); paintBell();
   }
   const ago = (t) => { const m = Math.floor((Date.now() - t) / 60000); return m < 1 ? 'ahora' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.floor(m / 60)} h` : `hace ${Math.floor(m / 1440)} d`; };
-  const NIC = { wish: '🏷', events: '🎉', free: '🎁', inst: '✅', uninst: '🗑' };
+  const NIC = { wish: '🏷', events: '🎉', free: '🎁', inst: '✅', uninst: '🗑', news: '📰' };
   function openNote(n) {
     const f = { wish: 'wish', events: 'events', free: 'free' }[n.kind] || (/^open:/.test(n.open || '') ? n.open.slice(5) : '');
     if (f) { state.filter = f; state.detailId = null; render(); }

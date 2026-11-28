@@ -123,6 +123,21 @@ Atajo: **Escape** cierra menús y ventanas y vuelve de la página de un juego a 
 - Las imágenes que eliges se guardan como la **ruta** del archivo, no como copia: si las mueves o borras, vuelve la imagen por defecto.
 - "Quitar" un juego local solo lo saca de la biblioteca; no borra nada de tu PC.
 
+## Qué procesos abre Comptus y por qué
+
+Comptus no abre ningún proceso de forma permanente aparte de los suyos (`Comptus.exe`). Para saber qué ventana tienes delante, leer el mando (abrir el overlay con una combinación de botones), seguir el juego en ejecución y cambiar el volumen, llama directamente a las funciones de Windows (`user32`, `kernel32`, `xinput1_4`) con la librería [koffi](https://koffi.dev/).
+
+Algunas cosas solo están disponibles desde PowerShell, así que en esos casos Comptus abre un `powershell.exe` oculto. El script va siempre en texto legible en su línea de comandos (nunca codificado), así que se puede ver qué hace con el Administrador de tareas (columna «Línea de comandos») o con Process Explorer:
+
+| Cuándo | Para qué |
+|---|---|
+| Con «Sonando ahora» activado | Lee lo que suena en Windows (Spotify, el navegador…) y manda pausa / siguiente / anterior. |
+| Al abrir el mezclador del overlay | Lee y cambia el volumen de cada aplicación. |
+| Al buscar juegos de Xbox | Consulta los paquetes de juegos instalados y se cierra. |
+| Con el modo juego | `powercfg` (no PowerShell) cambia el plan de energía y lo devuelve al cerrar el juego. |
+
+Si koffi no se pudiera cargar, Comptus vuelve a usar PowerShell para todo lo anterior, también con el script en texto legible.
+
 ## Cómo agregar otra biblioteca en el futuro
 
 1. Crea `scanners/mi-biblioteca.js` con una función `async` que devuelva una lista de juegos:
