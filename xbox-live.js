@@ -215,4 +215,26 @@ function matchInstalled(g, list) {
   return o || null;
 }
 
-module.exports = { CLIENT_IDS, startDeviceCode, pollDeviceCode, refreshMs, xboxSession, fetchXboxTitles, fetchXboxAchievements, xboxOwnedToGames, matchInstalled, xboxAppUri };
+// Tiempo jugado: la estadística «MinutesPlayed» que Xbox Live guarda de cada título. Devuelve { data: { titleId: minutos } }
+const USERSTATS = 'https://userstats.xboxlive.com';
+async function fetchXboxPlaytime({ session, titleIds, request }) {
+  const ids = [...new Set((titleIds || []).map(String).filter((t) => /^\d+$/.test(t)))];
+  const data = {};
+  for (let i = 0; i < ids.length; i += 50) {
+    const part = ids.slice(i, i + 50);
+    let r;
+    try {
+      r = await request(`${USERSTATS}/batch`, { method: 'POST', headers: { ...live(session, '2'), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ arrangebyfield: 'xuid', xuids: [session.xuid], stats: part.map((t) => ({ name: 'MinutesPlayed', titleid: t })) }) });
+    } catch { return { code: 'net', error: 'No se pudo conectar con Xbox Live.' }; }
+    if (r.status === 401 || r.status === 403) return { code: 'expired', error: 'Xbox rechazó el acceso. Vuelve a iniciar sesión en Configuración > Xbox.' };
+    if (r.status !== 200 || !r.json) return { code: 'net', error: `Xbox Live respondió con un error al pedir el tiempo jugado (${r.status}).` };
+    for (const c of r.json.statlistscollection || []) for (const s of c.stats || []) {
+      const m = Number(s && s.value) || 0;
+      if (s && /^minutesplayed$/i.test(s.name || '') && s.titleid && m > 0) data[String(s.titleid)] = m;
+    }
+  }
+  return { data };
+}
+
+module.exports = { fetchXboxPlaytime, CLIENT_IDS, startDeviceCode, pollDeviceCode, refreshMs, xboxSession, fetchXboxTitles, fetchXboxAchievements, xboxOwnedToGames, matchInstalled, xboxAppUri };

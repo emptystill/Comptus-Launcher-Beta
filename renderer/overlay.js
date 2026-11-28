@@ -87,6 +87,34 @@ async function loadMixer() {
   fit();
 }
 
+// Rendimiento: CPU, GPU (con temperatura), RAM y VRAM del equipo, y lo que gasta el juego. Se pide cada segundo solo con el panel abierto
+let perfT = null;
+const gb = (b) => (b / 1073741824).toFixed(b >= 10 * 1073741824 ? 0 : 1);
+const size = (b) => b < 1073741824 ? Math.round(b / 1048576) + ' MB' : gb(b) + ' GB';
+function bar(id, pct) { const b = $(id); b.style.width = Math.max(0, Math.min(100, pct || 0)) + '%'; b.className = pct >= 90 ? 'hot' : pct >= 70 ? 'warm' : ''; }
+function drawPerf(r) {
+  const box = $('#perf');
+  if (!r || !r.ok) { const was = !box.classList.contains('hidden'); box.classList.add('hidden'); if (was) fit(); if (r && r.off) stopPerf(); return; }
+  const was = box.classList.contains('hidden');
+  box.classList.remove('hidden');
+  $('#pCpu').textContent = r.cpu != null ? r.cpu + '%' : '—'; bar('#pCpuB', r.cpu);
+  $('#pGpu').textContent = r.gpu != null ? r.gpu + '%' + (r.gpuTemp != null ? ' · ' + r.gpuTemp + '°' : '') : (r.gpuTemp != null ? r.gpuTemp + '°' : '—'); bar('#pGpuB', r.gpu);
+  $('#pRam').textContent = r.ramTotal ? gb(r.ramUsed) + '/' + gb(r.ramTotal) + ' GB' : '—'; bar('#pRamB', r.ramTotal ? 100 * r.ramUsed / r.ramTotal : 0);
+  $('#pVram').textContent = r.vramTotal && r.vramUsed != null ? gb(r.vramUsed) + '/' + gb(r.vramTotal) + ' GB' : '—'; bar('#pVramB', r.vramTotal ? 100 * (r.vramUsed || 0) / r.vramTotal : 0);
+  $('#pGpu').title = r.gpuTemp != null ? 'Temperatura de la GPU: ' + r.gpuTemp + ' °C' : '';
+  const g = r.game, gl = $('#pGame');
+  if (g) {
+    const parts = [g.cpu != null && 'CPU ' + g.cpu + '%', g.gpu != null && 'GPU ' + g.gpu + '%', g.ram && 'RAM ' + size(g.ram), g.vram && 'VRAM ' + size(g.vram)].filter(Boolean);
+    gl.textContent = parts.length ? 'El juego: ' + parts.join(' · ') : '';
+    gl.classList.toggle('hidden', !parts.length);
+  } else gl.classList.add('hidden');
+  if (was) fit();
+}
+async function perfTick() { try { drawPerf(await window.overlay.perf()); } catch { drawPerf(null); } }
+function startPerf() { stopPerf(); if (!window.overlay.perf) return; perfTick(); perfT = setInterval(perfTick, 1000); }
+function stopPerf() { clearInterval(perfT); perfT = null; }
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopPerf(); });
+
 // Música (lo que suena en Windows)
 function drawMusic(s) {
   const box = $('#music');
@@ -109,13 +137,14 @@ async function showPanel() {
   sess = st.sessionStart || null; totalMin = st.playTime || 0;
   draw(st);
   startTick();
+  startPerf();
   fit();
   try { window.overlay.mediaGet().then(drawMusic).catch(() => {}); } catch {}
   loadMixer();
 }
 
 function showToast(text) {
-  clearInterval(tickT);
+  clearInterval(tickT); stopPerf();
   $('#panel').classList.add('hidden');
   const t = $('#toast'); t.replaceChildren();
   const parts = String(text).split('\n');

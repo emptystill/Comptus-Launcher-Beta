@@ -312,7 +312,9 @@ function showMenu(anchor, items) {
   top = Math.max(8, Math.min(top, window.innerHeight - mh - 8));
   m.style.left = left + 'px';
   m.style.top = top + 'px';
+  lastMenuAt = { x: left, y: top - 6 }; // para abrir un segundo menú en el mismo sitio
 }
+let lastMenuAt = null;
 document.addEventListener('mousedown', (e) => {
   menuClosedFrom = null;
   if (menuEl && !menuEl.contains(e.target)) {
@@ -2350,6 +2352,47 @@ async function launch(g) {
   else { toast(res.error || 'No se pudo abrir el juego'); try { if (window.Couch && Couch.launchFailed) Couch.launchFailed(); } catch {} }
   setTimeout(load, 500);
 }
+// Acceso directo en el escritorio o en el menú Inicio que abre el juego a través de Comptus (cuenta el tiempo y activa el overlay)
+function makeShortcut(g) {
+  if (g.viaStore) { const sib = state.games.find((x) => groupIds(g).includes(x.id) && x.id !== g.id && !x.viaStore); if (sib) g = sib; }
+  const go = async (where) => {
+    const r = await window.api.makeShortcut(g.id, where);
+    toast(r.ok ? (where === 'start' ? `Acceso directo de ${g.name} añadido al menú Inicio (carpeta Comptus)` : `Acceso directo de ${g.name} creado en el escritorio`) : (r.error || 'No se pudo crear el acceso directo'));
+  };
+  showMenu(lastMenuAt || { x: Math.round(innerWidth / 2) - 120, y: Math.round(innerHeight / 2) - 60 }, [
+    { node: el('div', 'ctx-title', `Acceso directo de ${g.name}`) },
+    { icon: 'monitor', label: 'En el escritorio', run: () => go('desktop') },
+    { icon: 'folder', label: 'En el menú Inicio', run: () => go('start') },
+  ]);
+}
+// ---------- Sincronizar entre PCs (Configuración > Sistema) ----------
+const agoTxt = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'ahora mismo' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} días`; };
+async function syncPaint(msg, bad) {
+  const s = await window.api.syncStatus();
+  $('#syncDirTxt').textContent = s.dir ? s.dir : 'Sin activar';
+  $('#syncDirTxt').title = s.dir || '';
+  $('#syncOneDrive').classList.toggle('hidden', !!s.dir || !s.oneDrive);
+  $('#syncPick').textContent = s.dir ? 'Cambiar carpeta…' : 'Elegir carpeta…';
+  $('#syncNowBtn').classList.toggle('hidden', !s.dir); $('#syncOff').classList.toggle('hidden', !s.dir);
+  const m = $('#syncMsg');
+  if (msg) { m.textContent = msg; m.style.color = bad ? '#ff7b7b' : ''; return; }
+  m.style.color = s.error ? '#ff7b7b' : '';
+  if (!s.dir) m.textContent = '';
+  else if (s.error) m.textContent = 'No se pudo sincronizar: ' + s.error;
+  else m.textContent = `Este PC: ${s.pc}. ` + (s.last ? `Última sincronización: ${agoTxt(s.last)}. ` : '') + (s.others.length ? 'Otros PCs: ' + s.others.map((o) => `${o.name} (${agoTxt(o.at)})`).join(', ') + '.' : 'Todavía no hay otros PCs en esta carpeta: elígela también en el otro PC.');
+}
+const syncAfter = (r) => { if (r.canceled) return; if (!r.ok) return syncPaint(r.error || 'No se pudo.', true); if (r.settingsChanged || (r.changed && r.changed.settings)) { toast('Ajustes de otro PC aplicados. Recargando…'); setTimeout(() => location.reload(), 900); } syncPaint(); };
+$('#syncOneDrive').onclick = async () => syncAfter(await window.api.syncSetDir('onedrive'));
+$('#syncPick').onclick = async () => syncAfter(await window.api.syncSetDir('pick'));
+$('#syncNowBtn').onclick = async () => { $('#syncMsg').textContent = 'Sincronizando…'; syncAfter(await window.api.syncNow()); };
+$('#syncOff').onclick = async () => { await window.api.syncSetDir(null); syncPaint('Desactivado. Los datos de este PC se quedan como están; el archivo de este PC sigue en la carpeta (puedes borrarlo).'); };
+document.querySelector('.settings-nav [data-tab="backup"]')?.addEventListener('click', () => syncPaint().catch(() => {}));
+syncPaint().catch(() => {});
+// Ajustes que llegan de otro PC mientras Comptus está abierto: se recarga la ventana cuando no la estás mirando
+let syncReload = false;
+window.api.onSyncSettings && window.api.onSyncSettings(() => { if (document.hidden) location.reload(); else { syncReload = true; toast('Han llegado ajustes de otro PC: se aplican al minimizar o volver a abrir Comptus'); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden && syncReload) location.reload(); });
+
 function openEdit(g) {
   editing = g;
   editCover = g.cover;
@@ -2405,6 +2448,7 @@ function gameMenuItems(g, fromPage = false) {
   if (!fromPage) items.push({ icon: 'file', label: 'Abrir página del juego', run: () => openDetail(g.id) });
   if (hasLocation(g)) items.push({ icon: 'folderOpen', label: 'Abrir ubicación del juego', run: () => openLocation(g) });
   if (def.canOpen) items.push({ icon: 'rocket', label: `Abrir ${def.name}`, run: () => openLauncher(def) });
+  if (g.installed !== false) items.push({ icon: 'link', label: 'Crear acceso directo…', run: () => makeShortcut(g) });
   items.push(
     { sep: true },
     { icon: 'diamond', label: 'Cambiar icono…', run: () => pickImageFor(g, 'icon') },
@@ -3427,7 +3471,7 @@ const autoTried = new Set();
 let autoInfo = true;
 let autoBackground = true;
 let overlayOn = true;
-let padOverlay = 'selstart', padBtns = [], overlayAny = false;
+let padOverlay = 'selstart', padBtns = [], overlayAny = false, overlayPerf = true;
 const PAD_NAMES = { 0: 'A', 1: 'B', 2: 'X', 3: 'Y', 4: 'LB', 5: 'RB', 6: 'LT', 7: 'RT', 8: 'Select', 9: 'Start', 10: 'L3', 11: 'R3', 12: '↑', 13: '↓', 14: '←', 15: '→', 16: 'Guía' };
 const padLabel = (l) => (l && l.length ? l.map((i) => PAD_NAMES[i] || 'Botón ' + i).join(' + ') : 'sin asignar');
 const PAD_MODES = ['selstart', 'sela', 'l3r3', 'guide', 'custom', 'off'];
@@ -3888,7 +3932,7 @@ function syncThemeModal() {
   $('#autoTranslate').checked = autoTranslate;
   $('#deeplKey').value = deeplKey;
   $('#overlayOn').checked = overlayOn;
-  $('#ovAny').checked = overlayAny; $('#ovPad').value = padOverlay; $('#ovPadCustom').classList.toggle('hidden', padOverlay !== 'custom'); $('#ovPadLbl').textContent = padLabel(padBtns);
+  $('#ovPerf').checked = overlayPerf; $('#ovAny').checked = overlayAny; $('#ovPad').value = padOverlay; $('#ovPadCustom').classList.toggle('hidden', padOverlay !== 'custom'); $('#ovPadLbl').textContent = padLabel(padBtns);
   $('#hkOverlay').value = hotkeys.overlay;
   $('#hkShot').value = hotkeys.shot;
   $('#hkSearch').value = hotkeys.search || 'Ctrl+Alt+Space';
@@ -4827,6 +4871,7 @@ $('#deeplKey').onchange = (e) => { deeplKey = e.target.value.trim(); window.api.
 $('#batchBtn').onclick = startBatch;
 $('#batchCancel').onclick = () => { window.api.cancelInfoBatch(); $('#batchStatus').textContent = 'Cancelando…'; };
 $('#batchClose').onclick = () => $('#batchModal').classList.add('hidden');
+$('#ovPerf').onchange = (e) => { overlayPerf = e.target.checked; window.api.setSettings({ overlayPerf }); };
 $('#ovAny').onchange = (e) => { overlayAny = e.target.checked; window.api.setSettings({ overlayAny }); };
 $('#ovDiag').onclick = async () => { const o = $('#ovDiagOut'); o.textContent = await window.api.overlayDiag(); o.classList.remove('hidden'); };
 $('#ovPad').onchange = (e) => { padOverlay = e.target.value; window.api.setSettings({ padOverlay }); $('#ovPadCustom').classList.toggle('hidden', padOverlay !== 'custom'); };
@@ -5045,7 +5090,7 @@ window.api.gameState().then(applyRunState).catch(() => {});
   autoTrailer = !(s && s.autoTrailer === false);
   animMode = ['all', 'few', 'hover'].includes(s && s.animMode) ? s.animMode : 'hover';
   overlayOn = !(s && s.overlay === false);
-  overlayAny = !!(s && s.overlayAny);
+  overlayAny = !!(s && s.overlayAny); overlayPerf = !(s && s.overlayPerf === false);
   padOverlay = PAD_MODES.includes(s && s.padOverlay) ? s.padOverlay : 'selstart';
   padBtns = Array.isArray(s && s.padOverlayBtns) ? s.padOverlayBtns.filter((n) => Number.isInteger(n) && n >= 0 && n < 32).slice(0, 3) : [];
   rawgKey = (s && s.rawgKey) || '';

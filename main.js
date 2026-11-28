@@ -260,6 +260,12 @@ async function getLibrary() {
   }
   // Los juegos sin instalar que ya trae un escáner (p. ej. Ubisoft) también se ocultan con «mostrar los que no están instalados»
   const scannedShown = store.settings.showOwned === false ? scanned.filter((g) => g.installed !== false) : scanned;
+  // Tiempo jugado que guardan Epic y Xbox en tu cuenta (syncStorePlaytime): cuenta como el de Steam, nos quedamos con el mayor
+  const pt = store.owned.playtime || {};
+  for (const g of [...scannedShown, ...notInstalled]) {
+    const m = g.source === 'epic' ? (pt.epic || {})[g.id.slice(5)] : g.source === 'xbox' && g.xboxTitleId ? (pt.xbox || {})[g.xboxTitleId] : 0;
+    if (m > 0) g.playTime = Math.max(g.playTime || 0, m);
+  }
   // minutos que midió Comptus en cada sesión (lo usan los juegos sin tiempo propio de su tienda, p. ej. los locales)
   const sessMins = {};
   for (const x of store.sessions || []) if (x && x.id && x.m > 0) sessMins[x.id] = (sessMins[x.id] || 0) + x.m;
@@ -373,6 +379,135 @@ function launchGame(id) {
   } else showLaunchPopup(g, res.error || 'No se pudo abrir el juego');
   return { ok: res.ok, error: res.error };
 }
+
+// ---------- Sincronizar entre PCs (ver sync.js) ----------
+// Cada PC escribe su archivo en «<carpeta>/Comptus Sync» y lee los de los demás: al abrir Comptus, cada 2 minutos y al salir.
+const syncMod = require('./sync');
+const syncStateFile = () => path.join(app.getPath('userData'), 'sync-state.json');
+let syncInfo = { last: 0, others: [], error: '' }, syncBusy = false, syncSeen = 0;
+function readSyncState() { try { const j = JSON.parse(fs.readFileSync(syncStateFile(), 'utf8')); if (j && j.id) return j; } catch {} return { id: require('crypto').randomUUID() }; }
+const syncDir = () => { const d = String(loadStore().settings.syncDir || '').trim(); return d || null; };
+function runSync(reason) {
+  const folder = syncDir();
+  if (!folder || syncBusy) return null;
+  syncBusy = true;
+  try {
+    if (!fs.existsSync(folder)) throw new Error('No se encuentra la carpeta ' + folder);
+    const st = readSyncState();
+    const store = loadStore();
+    const r = syncMod.syncOnce({ store, state: st, folder, myId: st.id, pcName: require('os').hostname() });
+    const any = r.changed.meta || r.changed.settings || r.changed.sessions;
+    if (any) { saveStore(store); cache = []; }
+    syncMod.writeOwn(folder, st.id, r.file);
+    fs.writeFileSync(syncStateFile(), JSON.stringify({ id: st.id, ...r.state }));
+    syncSeen = syncMod.othersStamp(folder, st.id);
+    syncInfo = { last: Date.now(), others: r.others, error: '' };
+    if (any) {
+      dlog('sincronización (' + reason + '): cambios de otro PC aplicados' + (r.changed.settings ? ' (también ajustes)' : ''));
+      if (reason !== 'inicio') { sendWin('library:changed'); if (r.changed.settings) sendWin('sync:settings'); }
+    }
+    return r.changed;
+  } catch (e) {
+    syncInfo = { ...syncInfo, error: String(e && e.message || e) };
+    dlog('sincronización: ' + syncInfo.error);
+    return null;
+  } finally { syncBusy = false; }
+}
+setInterval(() => { if (syncDir() && !tracker.active) runSync('periódica'); }, 2 * 60 * 1000); // no durante una partida (no hace falta y no se nota)
+ipcMain.handle('sync:status', () => ({ dir: syncDir(), oneDrive: process.env.OneDrive || process.env.OneDriveConsumer || null, pc: require('os').hostname(), ...syncInfo }));
+ipcMain.handle('sync:setDir', async (_e, mode) => {
+  let dir = null;
+  if (mode === 'onedrive') dir = process.env.OneDrive || process.env.OneDriveConsumer || null;
+  else if (mode === 'pick') {
+    const res = await dialog.showOpenDialog(win, { title: 'Elige la carpeta compartida (OneDrive, Google Drive, Dropbox, red…)', properties: ['openDirectory', 'createDirectory'] });
+    if (res.canceled || !res.filePaths[0]) return { ok: false, canceled: true };
+    dir = res.filePaths[0];
+  }
+  if (mode && !dir) return { ok: false, error: 'No se encontró OneDrive en este PC. Elige la carpeta a mano.' };
+  const store = loadStore();
+  if (dir) store.settings.syncDir = dir; else delete store.settings.syncDir;
+  saveStore(store);
+  if (!dir) { syncInfo = { last: 0, others: [], error: '' }; return { ok: true }; }
+  const changed = runSync('al activar');
+  if (changed) { sendWin('library:changed'); }
+  return { ok: !syncInfo.error, error: syncInfo.error || null, settingsChanged: !!(changed && changed.settings) };
+});
+ipcMain.handle('sync:now', () => { const c = runSync('a mano'); return { ok: !syncInfo.error, error: syncInfo.error || null, changed: c }; });
+
+// ---------- Accesos directos: un .lnk en el escritorio o en el menú Inicio que abre el juego a través de Comptus ----------
+// El acceso directo ejecuta «Comptus.exe --jugar="id"»: así cuenta el tiempo jugado y se activan el modo juego y el overlay.
+// Si Comptus ya está abierto, la segunda copia le pasa el id (second-instance); si no, arranca en la bandeja y abre el juego.
+const playArg = (argv) => { const a = (argv || []).find((x) => /^--jugar=/.test(x)); return a ? a.slice(8).replace(/^"|"$/g, '') : null; };
+function launchFromShortcut(id) {
+  if (!cache.length) cache = readLibCache() || []; // recién abierto: con la biblioteca guardada basta para lanzar
+  dlog('acceso directo: ' + id);
+  if (!cache.some((x) => x.id === id)) {
+    showMain();
+    dialog.showMessageBox(win && !win.isDestroyed() ? win : null, { type: 'warning', title: 'Comptus', message: 'Ese acceso directo es de un juego que ya no está en tu biblioteca.', detail: 'Puedes borrarlo y crear otro desde el menú del juego (clic derecho > Crear acceso directo).' }).catch(() => {});
+    return;
+  }
+  launchGame(id);
+}
+// Icono del acceso directo: el icono del juego (o su portada recortada en cuadrado) convertido a .ico; si no hay, el del .exe del juego
+function icoFromImage(img) {
+  // 256 en PNG; 48, 32 y 16 en mapa de bits de 32 bits (lo que lee cualquier programa, no solo el Explorador)
+  const dib = (im, s) => {
+    const px = im.toBitmap(); // BGRA, de arriba abajo
+    const hdr = Buffer.alloc(40), mask = Buffer.alloc(Math.ceil(s / 32) * 4 * s), rows = Buffer.alloc(s * s * 4);
+    hdr.writeUInt32LE(40, 0); hdr.writeInt32LE(s, 4); hdr.writeInt32LE(s * 2, 8); hdr.writeUInt16LE(1, 12); hdr.writeUInt16LE(32, 14); hdr.writeUInt32LE(s * s * 4, 20);
+    for (let y = 0; y < s; y++) px.copy(rows, (s - 1 - y) * s * 4, y * s * 4, (y + 1) * s * 4); // en el ICO las filas van de abajo arriba
+    return Buffer.concat([hdr, rows, mask]);
+  };
+  const pngs = [256, 48, 32, 16].map((s) => { const im = img.resize({ width: s, height: s, quality: 'best' }); return [s, s >= 256 ? im.toPNG() : dib(im, s)]; });
+  const head = Buffer.alloc(6 + 16 * pngs.length);
+  head.writeUInt16LE(0, 0); head.writeUInt16LE(1, 2); head.writeUInt16LE(pngs.length, 4);
+  let off = head.length;
+  pngs.forEach(([s, png], i) => { // entrada del directorio ICO con la imagen en PNG (Windows Vista o posterior)
+    const e = 6 + 16 * i;
+    head.writeUInt8(s >= 256 ? 0 : s, e); head.writeUInt8(s >= 256 ? 0 : s, e + 1); head.writeUInt16LE(1, e + 4); head.writeUInt16LE(32, e + 6);
+    head.writeUInt32LE(png.length, e + 8); head.writeUInt32LE(off, e + 12); off += png.length;
+  });
+  return Buffer.concat([head, ...pngs.map((p) => p[1])]);
+}
+async function shortcutIcon(g) {
+  for (const src of [g.icon, g.cover, g.coverFallback]) {
+    if (!src || typeof src !== 'string') continue;
+    try {
+      let img;
+      if (/^https?:/i.test(src)) { const r = await net.fetch(src); if (!r.ok) continue; img = nativeImage.createFromBuffer(Buffer.from(await r.arrayBuffer())); }
+      else { if (!fs.existsSync(src)) continue; img = nativeImage.createFromPath(src); }
+      if (!img || img.isEmpty()) continue; // vídeos, webp…: se prueba con la siguiente
+      const { width: w, height: h } = img.getSize(), s = Math.min(w, h);
+      if (w !== h) img = img.crop({ x: Math.floor((w - s) / 2), y: Math.floor((h - s) / 2), width: s, height: s });
+      const dir = path.join(app.getPath('userData'), 'shortcut-icons'); fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, g.id.replace(/[^\w.-]+/g, '_') + '.ico');
+      fs.writeFileSync(file, icoFromImage(img));
+      return { icon: file, iconIndex: 0 };
+    } catch { /* se prueba con la siguiente imagen */ }
+  }
+  if (g.exe && fs.existsSync(g.exe)) return { icon: g.exe, iconIndex: 0 };
+  return { icon: process.execPath, iconIndex: 0 };
+}
+const startMenuDir = () => path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Comptus');
+ipcMain.handle('game:shortcut', async (_e, id, where) => {
+  if (process.platform !== 'win32') return { ok: false, error: 'Solo en Windows' };
+  const g = cache.find((x) => x.id === id);
+  if (!g) return { ok: false, error: 'Juego no encontrado' };
+  try {
+    const dir = where === 'start' ? startMenuDir() : app.getPath('desktop');
+    fs.mkdirSync(dir, { recursive: true });
+    const name = String(g.name || 'Juego').replace(/[<>:"/\\|?*\x00-\x1f™®©]/g, '').replace(/[. ]+$/, '').trim().slice(0, 120) || 'Juego';
+    const file = path.join(dir, name + '.lnk');
+    const ok = shell.writeShortcutLink(file, fs.existsSync(file) ? 'replace' : 'create', {
+      target: process.execPath,
+      args: (app.isPackaged ? '' : `"${app.getAppPath()}" `) + `--jugar="${g.id}"`, // con npm start hace falta la carpeta del proyecto
+      cwd: path.dirname(process.execPath),
+      description: `Jugar a ${g.name} con Comptus`,
+      ...(await shortcutIcon(g)),
+    });
+    return ok ? { ok: true, file } : { ok: false, error: 'Windows no dejó crear el acceso directo' };
+  } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+});
 
 // ---------- Ventana «Iniciando juego» (al estilo de la de Steam) ----------
 // Ventana propia, por encima de todo y sin quitar el foco: portada, nombre, estado y botón para abrir el launcher.
@@ -2171,6 +2306,37 @@ async function xboxAchievements(g, force) {
   return { ok: false, code: res.code, error: res.error, data: saved };
 }
 
+// Tiempo jugado de Epic y Xbox (lo que guarda cada tienda en tu cuenta). Se pide al sincronizar las cuentas y un minuto después de cerrar uno de sus juegos
+let ptSyncing = false;
+async function syncStorePlaytime() {
+  if (ptSyncing) return; ptSyncing = true;
+  try {
+    const st = loadStore();
+    const pt = { ...(st.owned.playtime || {}) };
+    let changed = false;
+    if (st.owned.epicAuth) {
+      const a = await epicAuthed();
+      const r = a.auth ? await epicOwned.fetchEpicPlaytime({ auth: a.auth, request: epicRequest }) : a;
+      if (r.data) { pt.epic = r.data; changed = true; dlog('tiempo jugado de Epic: ' + Object.keys(r.data).length + ' juegos'); }
+      else dlog('tiempo jugado de Epic: ' + (r.error || 'sin datos'));
+    }
+    if (st.owned.xboxAuth) {
+      const titleIds = [...((st.owned.xbox || {}).games || []).map((g) => g.titleId), ...cache.filter((g) => g.source === 'xbox' && g.xboxTitleId).map((g) => g.xboxTitleId)];
+      const a = titleIds.length ? await xboxAuthed() : { error: 'sin juegos de Xbox' };
+      const r = a.session ? await xboxLive.fetchXboxPlaytime({ session: a.session, titleIds, request: epicRequest }) : a;
+      if (r.data) { pt.xbox = r.data; changed = true; dlog('tiempo jugado de Xbox: ' + Object.keys(r.data).length + ' juegos'); }
+      else dlog('tiempo jugado de Xbox: ' + (r.error || 'sin datos'));
+    }
+    if (!changed) return;
+    const before = JSON.stringify({ e: (st.owned.playtime || {}).epic, x: (st.owned.playtime || {}).xbox });
+    const store = loadStore();
+    store.owned.playtime = { ...pt, fetchedAt: Date.now() };
+    saveStore(store);
+    if (JSON.stringify({ e: pt.epic, x: pt.xbox }) !== before) { await getLibrary().catch(() => {}); sendWin('library:changed'); }
+  } catch (e) { dlog('tiempo jugado de las tiendas: ' + (e && e.message || e)); }
+  finally { ptSyncing = false; }
+}
+
 let syncing = false;
 async function syncOwned() {
   if (syncing) return { ok: false, error: 'Ya se está sincronizando.' };
@@ -2241,6 +2407,7 @@ async function syncOwned() {
     }
     cache = []; // se vuelve a armar la biblioteca
     out.error = out.errors.join(' ');
+    if (epicAuth || xboxAuth) syncStorePlaytime(); // al sincronizar a mano, también el tiempo jugado
     return out;
   } finally { syncing = false; }
 }
@@ -3037,6 +3204,7 @@ function bringMainFront() {
 function onGameEnd(g) {
   stopping = false;
   gameModeOff().catch(() => {});
+  if (g && /^(epic|xbox):/.test(g.id)) setTimeout(() => syncStorePlaytime(), 60000); // la tienda tarda un poco en apuntar la sesión
   logSession(g);
   // tiempo jugado: lo que estuvo abierto el juego (cualquiera de sus procesos), también si lo abriste fuera de Comptus
   try {
@@ -3183,6 +3351,15 @@ ipcMain.on('overlay:resize', (_e, h) => {
   if (!nh || Math.abs(nh - b.height) < 2) return;
   overlay.setBounds({ x: b.x, y: a.y + Math.round((a.height - nh) / 2), width: b.width, height: nh });
 });
+// Rendimiento en el overlay (CPU, GPU, RAM, VRAM, temperatura de la GPU y lo que gasta el juego); ver perf.js. El overlay lo pide cada segundo mientras está abierto
+const perf = require('./perf');
+ipcMain.handle('overlay:perf', () => {
+  if (loadStore().settings.overlayPerf === false) return { ok: false, off: true };
+  const a = tracker.active;
+  const pids = a ? [...(a.procs || []).map((p) => p.pid), ...(a.pids || []), ...(a.extra || [])] : [];
+  if (fgGame && Number(fgLastPid) > 0) pids.push(Number(fgLastPid));
+  try { return perf.sample(pids); } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+});
 ipcMain.handle('overlay:hide', () => { if (overlay && !overlay.isDestroyed()) overlay.hide(); return true; });
 
 ipcMain.handle('shots:list', (_e, id) => shots.list(app.getPath('userData'), id));
@@ -3270,7 +3447,7 @@ ipcMain.handle('app:ready', () => { setTimeout(() => revealMain(false), 150); re
 
 function createWindow() {
   const init = initialBounds();
-  const hiddenStart = process.argv.includes('--oculto') && tray; // iniciado con Windows y minimizado: queda en la bandeja
+  const hiddenStart = (process.argv.includes('--oculto') || !!playArg(process.argv)) && tray; // iniciado con Windows o desde el acceso directo de un juego: queda en la bandeja
   const useSplash = !hiddenStart && sysSettings().splash !== false;
   if (useSplash && !splash) openSplash();
   revealed = !useSplash;
@@ -3331,9 +3508,9 @@ function createWindow() {
 const gotLock = app.requestSingleInstanceLock ? app.requestSingleInstanceLock() : true;
 if (!gotLock) app.quit();
 else if (app.on) {
-  app.on('second-instance', () => showMain());
+  app.on('second-instance', (_e, argv) => { const id = playArg(argv); if (id) launchFromShortcut(id); else showMain(); }); // acceso directo de un juego: solo se abre el juego
 }
-app.on('before-quit', () => { quitting = true; try { mixer.stop(); } catch {} try { nowPlaying.stop(); } catch {} stopPadWatch(); stopFgWatch(); stopLibraryWatch(); try { if (tray) { tray.destroy(); tray = null; } } catch {} flushStore(true); });
+app.on('before-quit', () => { quitting = true; try { runSync('al salir'); } catch {} try { mixer.stop(); } catch {} try { nowPlaying.stop(); } catch {} stopPadWatch(); stopFgWatch(); stopLibraryWatch(); try { if (tray) { tray.destroy(); tray = null; } } catch {} flushStore(true); });
 app.on('will-quit', () => { flushStore(true); if (globalShortcut) globalShortcut.unregisterAll(); });
 
 // Los tráilers de la tienda se reproducen desde la CDN de Steam: se permite leerlos desde la ventana de la app
@@ -3346,10 +3523,10 @@ function allowSteamVideo() {
     cb({ responseHeaders: headers });
   });
 }
-app.whenReady().then(() => { if (!gotLock) return; if (!process.argv.includes('--oculto') && sysSettings().splash !== false) openSplash(); /* lo primero: que se vea cuanto antes */
+app.whenReady().then(() => { if (!gotLock) return; if (!process.argv.includes('--oculto') && !playArg(process.argv) && sysSettings().splash !== false) openSplash(); /* lo primero: que se vea cuanto antes */
   // El resto del arranque (copias, bandeja, ventana principal…) bloquea el hilo principal: se hace cuando la pantalla de inicio ya se ve (o a los 700 ms como máximo)
   let started = false;
-  const rest = () => { if (started) return; started = true; adoptInstallerMediaDir(); applyMediaRoot(); migrateAchIcons(); if (loadStore().settings.gameModePrev) gameModeOff().catch(() => {}); try { backup.autoBackup(app.getPath('userData')); } catch { /* sin copia automática */ } try { app.setAppUserModelId('com.mateo.gamelauncher'); } catch {} registerToastIdentity(); allowSteamVideo(); createTray(); createWindow(); if (storeRecovered) setTimeout(() => sendNotice('backup', { title: 'Datos recuperados', body: `Tu archivo de datos estaba dañado (posible apagón a mitad de guardar). Se recuperó la copia «${path.basename(storeRecovered)}».` }), 6000); registerHotkeys(); startFgWatch(); syncPadWatch(); startLibraryWatch(); if (sysSettings().startWithWindows) applyLoginItem(); else cleanLegacyLogin();
-  updater.start(); setTimeout(async () => { await autoSyncOwned().catch(() => {}); backgroundInfo().catch(() => {}); setTimeout(() => startDiskScan(false).catch(() => {}), 15000); startFreeNotify(); backgroundSgdb(); }, 4000); };
+  const rest = () => { if (started) return; started = true; adoptInstallerMediaDir(); applyMediaRoot(); migrateAchIcons(); if (loadStore().settings.gameModePrev) gameModeOff().catch(() => {}); try { backup.autoBackup(app.getPath('userData')); } catch { /* sin copia automática */ } try { app.setAppUserModelId('com.mateo.gamelauncher'); } catch {} registerToastIdentity(); allowSteamVideo(); createTray(); try { runSync('inicio'); } catch {} createWindow(); if (storeRecovered) setTimeout(() => sendNotice('backup', { title: 'Datos recuperados', body: `Tu archivo de datos estaba dañado (posible apagón a mitad de guardar). Se recuperó la copia «${path.basename(storeRecovered)}».` }), 6000); registerHotkeys(); startFgWatch(); syncPadWatch(); startLibraryWatch(); if (sysSettings().startWithWindows) applyLoginItem(); else cleanLegacyLogin(); { const id = playArg(process.argv); if (id) setTimeout(() => launchFromShortcut(id), 300); }
+  updater.start(); setTimeout(async () => { await autoSyncOwned().catch(() => {}); syncStorePlaytime(); backgroundInfo().catch(() => {}); setTimeout(() => startDiskScan(false).catch(() => {}), 15000); startFreeNotify(); backgroundSgdb(); }, 4000); };
   if (splash) { afterSplash = rest; setTimeout(() => { afterSplash = null; rest(); }, 700); } else rest(); });
 app.on('window-all-closed', () => app.quit());

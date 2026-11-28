@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('overlay', {
   exit: () => ipcRenderer.invoke('overlay:exit'),
   showLauncher: () => ipcRenderer.invoke('overlay:showLauncher'),
   volume: (d) => ipcRenderer.invoke('overlay:volume', d),
+  perf: () => ipcRenderer.invoke('overlay:perf'),
   mixList: () => ipcRenderer.invoke('overlay:mixer:list'),
   mixSet: (pid, v) => ipcRenderer.invoke('overlay:mixer:set', pid, v),
   mixMute: (pid) => ipcRenderer.invoke('overlay:mixer:mute', pid),

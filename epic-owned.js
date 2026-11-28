@@ -222,4 +222,22 @@ function epicOwnedToGames(list, installedIds) {
   return out;
 }
 
-module.exports = { ensureAccess, fetchEpicAchievements, LOGIN_URL, REDIRECT_BASE, parseAuthCode, epicToken, fetchOwnedEpic, epicOwnedToGames };
+// ---------- Tiempo jugado ----------
+// El mismo servicio de biblioteca guarda el tiempo de cada juego (lo que muestra el Epic Games Launcher). Devuelve { data: { appName: minutos } }
+const PLAYTIME = 'https://library-service.live.use1a.on.epicgames.com/library/api/public/playtime/account/';
+async function fetchEpicPlaytime({ auth, request }) {
+  if (!auth || !auth.accessToken || !auth.accountId) return { code: 'nologin', error: 'Inicia sesión en Configuración > Epic Games.' };
+  let r;
+  try { r = await request(PLAYTIME + encodeURIComponent(auth.accountId) + '/all', { headers: authHeader(auth) }); }
+  catch { return { code: 'net', error: 'No se pudo conectar con Epic.' }; }
+  if (r.status === 401 || r.status === 403) return { code: 'expired', error: 'Tu sesión de Epic caducó. Vuelve a iniciar sesión en Configuración > Epic Games.' };
+  if (r.status < 200 || r.status >= 300 || !Array.isArray(r.json)) return { code: 'net', error: `Epic respondió con un error al pedir el tiempo jugado (${r.status}).` };
+  const data = {};
+  for (const x of r.json) {
+    const s = Number(x && x.totalTime) || 0; // segundos
+    if (x && x.artifactId && s >= 60) data[x.artifactId] = (data[x.artifactId] || 0) + Math.round(s / 60);
+  }
+  return { data };
+}
+
+module.exports = { fetchEpicPlaytime, ensureAccess, fetchEpicAchievements, LOGIN_URL, REDIRECT_BASE, parseAuthCode, epicToken, fetchOwnedEpic, epicOwnedToGames };

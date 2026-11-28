@@ -3679,3 +3679,10 @@ body.list-mode:not(:has(#hiddenLink:not(.hidden))) .view-corner { right: 16px; }
 .nr-code { white-space: pre-wrap; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--text) 7%, transparent); font-size: 13px; }
 .nr-err { color: #ff8a7a; }
 .nr-trnote { margin-top: 18px !important; }
+
+/* Próxima versión: título dentro de un menú (acceso directo) */
+.ctx-menu .ctx-title { padding: 6px 12px 8px; font-size: 12px; color: var(--muted, #9aa1b2); max-width: 320px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Próxima versión: sincronizar entre PCs */
+#syncDirTxt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; flex-shrink: 0; }

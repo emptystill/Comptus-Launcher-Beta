@@ -280,6 +280,7 @@
       <label class="lib"><input type="checkbox" id="overlayOn" /><span>Activar el overlay y los atajos mientras juegas</span></label>
       <div class="hk-row"><span>Abrir / cerrar el overlay</span><input id="hkOverlay" readonly /></div>
       <div class="hk-row"><span>Tomar captura de pantalla</span><input id="hkShot" readonly /></div>
+      <label class="lib"><input type="checkbox" id="ovPerf" /><span>Mostrar el rendimiento en el overlay (CPU, GPU con su temperatura, RAM, VRAM y lo que gasta el juego)</span></label>
       <label class="lib"><input type="checkbox" id="ovAny" /><span>Activar los atajos con cualquier programa en primer plano (por si no se reconoce tu juego; bloquea esas teclas fuera del juego)</span></label>
       <div class="hk-row"><span>Si algo no funciona</span><button type="button" id="ovDiag">Ver diagnóstico</button></div>
       <pre id="ovDiagOut" class="hidden" style="white-space:pre-wrap;font-size:12px;user-select:text;max-height:240px;overflow:auto"></pre>
@@ -295,6 +296,10 @@
       <label class="lib"><input type="checkbox" id="sysSplash" /><span>Mostrar una pantalla de inicio con el nombre de Comptus al abrir</span></label>
       <label class="lib"><input type="checkbox" id="sysTray" /><span>Al cerrar la ventana, seguir en la bandeja del sistema</span></label>
       <p class="hint" id="sysMsg">Comptus siempre deja un icono en la bandeja: clic para abrirlo, clic derecho para buscar, abrir un juego reciente o salir.</p>
+      <div class="section-label">Sincronizar entre PCs</div>
+      <p class="hint">Con Comptus en varios PCs, comparte tus favoritos, ocultos, estados, notas, etiquetas, colecciones, temas, ajustes de aspecto, tiempo jugado y sesiones a través de una carpeta en la nube (OneDrive, Google Drive, Dropbox…). Elige la misma carpeta en cada PC. No se comparten las rutas de este PC (bibliotecas, juegos locales, imágenes propias), las sesiones de Epic y Xbox ni las claves de API.</p>
+      <div class="hk-row"><span id="syncDirTxt">Sin activar</span><span class="sync-btns"><button type="button" id="syncOneDrive">Usar OneDrive</button><button type="button" id="syncPick">Elegir carpeta…</button><button type="button" id="syncNowBtn" class="hidden">Sincronizar ahora</button><button type="button" id="syncOff" class="ghost hidden">Desactivar</button></span></div>
+      <p class="hint" id="syncMsg"></p>
       <div class="section-label">Modo juego</div>
       <label class="lib"><input type="checkbox" id="sysPower" /><span>Poner Windows en «Alto rendimiento» mientras juegas</span></label>
       <p class="hint" id="sysPowerMsg">Al abrir un juego desde Comptus cambia el plan de energía a «Alto rendimiento» (o «Máximo rendimiento» si tu Windows lo tiene) y al cerrarlo vuelve al que tenías.</p>
