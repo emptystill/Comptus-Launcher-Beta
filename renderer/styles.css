@@ -3082,7 +3082,10 @@ body:has(.toolbar.hidden) #sizeQuick.size-corner, body.couch-on #sizeQuick.size-
 #couch.ui-deck .cc-menu.dk-side.dk-right { padding-top: 10vh !important; }
 
 /* 1.84.100zv: sin foco / minimizada → animaciones CSS en pausa (menos gráfica compartida con otras apps) */
-html.app-idle *, html.app-idle *::before, html.app-idle *::after { animation-play-state: paused !important; }
+/* (Próxima versión) Ya no se congelan donde estén: terminan al instante. Congeladas, las animaciones de ENTRADA que empezaban
+   durante una partida se quedaban en su primer fotograma, invisibles: p. ej. el fondo con el banner de la ficha (fundido gbgIn)
+   salía liso al redibujarse la ficha al empezar a jugar. Así las de entrada quedan visibles y las que se repiten se detienen. */
+html.app-idle *, html.app-idle *::before, html.app-idle *::after { animation-duration: 0s !important; animation-delay: 0s !important; }
 
 /* 1.84.103 · El deslizador de tamaño de portadas solo se ve donde hay portadas (no tapa Estadísticas, Gratis, Eventos, Deseados, Comunidad ni la ficha) */
 body.no-cards #sizeQuick.size-corner { display: none; }
@@ -3809,12 +3812,15 @@ body.frameless .top-right { margin-top: -20px; }
 @keyframes kenBurns { 0% { transform: scale(var(--hz, 1)) translate(0, 0); } 50% { transform: scale(calc(var(--kb-s) * var(--hz, 1))) translate(var(--kb-x), var(--kb-y)); } 100% { transform: scale(var(--hz, 1)) translate(0, 0); } } /* --hz: zoom del encuadre del banner (1 en el fondo general) */
 body.kb-soft { --kb-s: 1.06; --kb-x: -1.2%; --kb-y: -.8%; }
 body.kb-strong { --kb-s: 1.12; --kb-x: -2.4%; --kb-y: -1.6%; }
-body:is(.kb-soft, .kb-strong) main.has-bg:not(.bg-vid) .bg-layer:not(.wide) { animation: kenBurns 48s ease-in-out infinite; will-change: transform; }
+body:is(.kb-soft, .kb-strong) main.has-bg:not(.bg-vid) .bg-layer:not(.wide) { animation: kenBurns 48s ease-in-out infinite; }
 /* banner de la ficha: la imagen va en su propia capa, debajo del degradado, recortada al banner */
 .hero { isolation: isolate; }
 .hero-art { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background-image: inherit; background-size: inherit; background-position: inherit; }
 .hero-art > i { position: absolute; inset: 0; background-image: inherit; background-size: cover; background-position: var(--hx, 50%) var(--hy, 0%); transform: scale(var(--hz, 1)); transform-origin: var(--hx, 50%) var(--hy, 0%); } /* encuadre elegido para el banner (punto y zoom desde ese punto); sin elegir, centrado arriba como siempre */
-body:is(.kb-soft, .kb-strong) .hero-art > i { animation: kenBurns 48s ease-in-out infinite; animation-delay: -12s; will-change: transform; }
+body:is(.kb-soft, .kb-strong) .hero-art > i { animation: kenBurns 48s ease-in-out infinite; animation-delay: -12s; }
+/* Con un juego abierto (o la ventana oculta) el movimiento lento se QUITA, no solo se pausa: una capa animada congelada podía
+   quedarse en negro cuando el juego necesita la memoria de la gráfica (Chromium descarta esas capas y no las vuelve a pintar) */
+html.app-idle .bg-layer, html.app-idle .hero-art > i { animation: none !important; will-change: auto !important; }
 @media (prefers-reduced-motion: reduce) { body .bg-layer, body .hero-art > i { animation: none !important; } }
 
 /* Próxima versión: tipografía de la interfaz (Configuración > Apariencia). Fuentes libres (OFL) incluidas en renderer/fonts,

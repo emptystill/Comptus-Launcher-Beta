@@ -542,7 +542,7 @@ box-shadow:0 0 0 1px rgba(0,0,0,.4),0 0 26px color-mix(in srgb,var(--a) 28%,tran
 @keyframes in{from{opacity:0;transform:translateY(12px) scale(.97)}to{opacity:1;transform:none}}
 .bg{position:absolute;inset:-30px;background:center/cover no-repeat;filter:blur(18px) saturate(1.25);opacity:.55}
 .bg::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,color-mix(in srgb,var(--p) 40%,transparent),color-mix(in srgb,var(--p) 95%,transparent) 60%)}
-.cv{position:relative;width:176px;height:264px;flex:none;border-radius:12px;background:#111 center/cover no-repeat;transform:rotate(-3deg);
+.cv{position:relative;width:176px;height:264px;flex:none;border-radius:12px;background:#111 center/cover no-repeat;transform:rotate(-3deg);transition:width .2s ease;
 box-shadow:0 0 0 2px color-mix(in srgb,var(--a) 75%,transparent),0 0 22px color-mix(in srgb,var(--a) 45%,transparent),0 10px 24px rgba(0,0,0,.6)}
 .tx{position:relative;width:100%;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px}
 .br{font-family:Au,'Segoe UI',sans-serif;font-size:13px;letter-spacing:.14em;color:var(--a)}.br span{font-family:'Segoe UI',sans-serif;letter-spacing:.02em;color:color-mix(in srgb,var(--t) 70%,transparent);font-size:14px;margin-left:6px}
@@ -565,7 +565,7 @@ box-shadow:0 0 0 2px color-mix(in srgb,var(--a) 75%,transparent),0 0 22px color-
 <div class="pb"><i></i></div><button class="x" title="Cerrar" onclick="location.href='comptus-pop://close'">×</button></div>
 <script>function set(d){const $=(i)=>document.getElementById(i),R=document.body.style;
 for(const[k,v]of[['--a',d.accent],['--p',d.panel],['--t',d.text]])if(v)R.setProperty(k,v);
-const u=(x)=>'url("'+String(x).replace(/"/g,'%22')+'")';if(d.cover!=null)$('cv').style.backgroundImage=d.cover?u(d.cover):'';if(d.banner!=null)$('bg').style.backgroundImage=d.banner?u(d.banner):'';
+const u=(x)=>'url("'+String(x).replace(/"/g,'%22')+'")';if(d.cover!=null){$('cv').style.backgroundImage=d.cover?u(d.cover):'';if(d.cover){const im=new Image();im.onload=()=>{const r=im.naturalWidth/im.naturalHeight;if(r>0)$('cv').style.width=Math.round(Math.min(220,Math.max(150,264*r)))+'px';};im.src=d.cover;}}if(d.banner!=null)$('bg').style.backgroundImage=d.banner?u(d.banner):'';
 if(d.name!=null)$('n').textContent=d.name;if(d.kind!=null)$('k').textContent='· '+d.kind;if(d.status!=null)$('s').textContent=d.status;$('m').textContent=d.msg||'';
 const w=$('w');w.classList.toggle('ok',d.state==='ok');w.classList.toggle('er',d.state==='error');
 const b=$('b');if(d.button){b.hidden=false;b.textContent=d.button;b.onclick=()=>{location.href='comptus-pop://open'};}else if(d.button!==undefined)b.hidden=true;}</script></body></html>`;
@@ -603,22 +603,25 @@ function showLaunchPopup(g, error) {
       if (pw.isDestroyed()) return;
       if (h > 100 && h < H) pw.setBounds({ x: Math.round(area.x + (area.width - W) / 2), y: Math.round(area.y + (area.height - h) / 2), width: W, height: Math.ceil(h) });
       pw.showInactive(); // sin quitar el foco (al juego o a lo que estés usando)
-      if (launchPop && launchPop.win === pw) launchPop.shownAt = Date.now();
+      if (launchPop && launchPop.win === pw) { launchPop.shownAt = Date.now(); if (launchPop.onShown) launchPop.onShown(); } // si el juego ya se vio antes de mostrarse, ahora empieza la cuenta para cerrar
     }).catch(() => {});
     // con error, 15 s para leerlo; si no, como mucho 25 s (por si el juego no llega a verse)
     launchPop.timer = setTimeout(closeLaunchPopup, error ? 15000 : 25000);
   } catch { /* sin ventana: no pasa nada */ }
 }
 // El juego ya está en marcha: se marca «En ejecución» y se cierra, pero sin bajar de LAUNCH_MIN_MS en pantalla
-// (si el juego arranca muy rápido, la ventana apenas se veía) y dejando el estado verde un momento a la vista
-const LAUNCH_MIN_MS = 3000;
+// (si el juego arranca muy rápido, la ventana apenas se veía) y dejando el estado verde un momento a la vista.
+// La cuenta empieza cuando la ventana YA se ve: la segunda vez un juego arranca más rápido y se detectaba antes de que la
+// ventana terminara de mostrarse; se contaba como si llevara 0 s en pantalla y se cerraba casi al instante
+const LAUNCH_MIN_MS = 4500;
 function launchPopupRunning(id) {
   if (!launchPop || launchPop.id !== id || launchPop.win.isDestroyed() || launchPop.done) return;
   launchPop.done = true;
   launchPop.win.webContents.executeJavaScript(`set(${JSON.stringify({ kind: 'Juego iniciado', status: 'En ejecución · ¡a jugar!', state: 'ok' })})`).catch(() => {});
   clearTimeout(launchPop.timer);
-  const shown = launchPop.shownAt ? Date.now() - launchPop.shownAt : 0;
-  launchPop.timer = setTimeout(closeLaunchPopup, Math.max(1200, LAUNCH_MIN_MS - shown));
+  const pop = launchPop;
+  const schedule = () => { if (launchPop !== pop) return; clearTimeout(pop.timer); pop.timer = setTimeout(closeLaunchPopup, Math.max(1500, LAUNCH_MIN_MS - (Date.now() - pop.shownAt))); };
+  if (pop.shownAt) schedule(); else { pop.onShown = schedule; pop.timer = setTimeout(closeLaunchPopup, 25000); } // aún no se ve: espera a mostrarse
 }
 
 // ---------- IPC ----------
