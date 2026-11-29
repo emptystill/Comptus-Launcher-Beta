@@ -10,7 +10,7 @@
 </head>
 <body>
   <aside class="sidebar">
-    <h1 class="brand"><i data-ic="gamepad"></i> <span class="brand-name">Comptus</span></h1>
+    <h1 class="brand"><i data-ic="comptus"></i> <span class="brand-name">Comptus</span></h1>
     <div class="brand-tag">Tus juegos, <b>un solo lugar</b>.</div>
     <nav id="filters">
       <button class="filter active" data-filter="all"><i data-ic="home"></i> Página principal <span class="count" data-count="all"></span></button>
@@ -320,6 +320,8 @@
       <label class="lib"><input type="checkbox" id="overlayOn" /><span>Activar el overlay y los atajos mientras juegas</span></label>
       <div class="hk-row"><span>Abrir / cerrar el overlay</span><input id="hkOverlay" readonly /></div>
       <div class="hk-row"><span>Tomar captura de pantalla</span><input id="hkShot" readonly /></div>
+      <div class="hk-row"><span>Calidad de las capturas (a la resolución de tu monitor)</span><select id="shotFormat"><option value="png">Máxima · PNG sin pérdida (5-10 MB)</option><option value="jpg">Alta · JPEG al 95 % (1-2 MB)</option></select></div>
+      <label class="lib"><input type="checkbox" id="shotSound" checked /><span>Sonido de cámara al tomar una captura (usa el volumen de los efectos de sonido)</span></label>
       <label class="lib"><input type="checkbox" id="ovPerf" /><span>Mostrar el rendimiento en el overlay (CPU, GPU con su temperatura, RAM, VRAM y lo que gasta el juego)</span></label>
       <label class="lib"><input type="checkbox" id="ovAny" /><span>Atajos con cualquier programa en primer plano (si Comptus no reconoce tu juego). Mientras esté activado, esas teclas no sirven en otros programas</span></label>
       <div class="hk-row"><span>Si algo no funciona</span><button type="button" id="ovDiag">Ver diagnóstico</button></div>

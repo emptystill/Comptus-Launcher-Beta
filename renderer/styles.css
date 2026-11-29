@@ -3892,3 +3892,24 @@ body.frameless .side-tab { -webkit-app-region: no-drag; }
 .fe-info { align-self: stretch; text-align: center; }
 .fe-box .modal-actions { align-self: stretch; }
 .fe-shade { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(to top, var(--bg) 0%, color-mix(in srgb, var(--bg) 55%, transparent) 45%, rgba(0,0,0,.25) 100%); opacity: .85; }
+
+/* Próxima versión: galería con todas las capturas */
+.pf-card { position: relative; }
+.pf-more { position: absolute; top: 14px; right: 16px; }
+.sg-box { width: min(1200px, 94vw); height: min(860px, 92vh); max-height: 92vh; overflow: hidden; }
+.sg-head { display: flex; align-items: center; gap: 12px; }
+.sg-head h2 { margin: 0; flex: 1; font-size: 18px; }
+.sg-head select { max-width: 280px; }
+.sg-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; align-content: start; padding-right: 4px; }
+.sg-shot { position: relative; height: 0; padding-bottom: 56.25%; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); background: var(--panel-2); cursor: pointer; }
+/* (alto fijo proporcional al ancho con padding-bottom: con aspect-ratio, la cuadrícula calculaba las filas antes de cargar las imágenes y se montaban) */
+.sg-shot:hover { border-color: var(--accent); }
+.sg-shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.sg-del { position: absolute; top: 8px; right: 8px; z-index: 2; padding: 5px 8px; font-size: 12px; border-radius: 8px; background: rgba(0,0,0,.65); border: 1px solid rgba(255,255,255,.18); color: #fff; opacity: 0; transition: opacity .15s, background-color .15s; }
+.sg-del .ic { margin: 0; color: #fff; }
+.sg-shot:hover .sg-del, .sg-del.armed, .sg-del:focus-visible { opacity: 1; }
+.sg-del:hover { background: rgba(200,40,40,.85); }
+.sg-del.armed { background: #c0392b; border-color: #ff7b6b; }
+.sg-del.armed .ic { margin-right: .35em; }
+.sg-shot img:not([src]) { visibility: hidden; }
+.lightbox { z-index: 60; } /* por encima de la galería */

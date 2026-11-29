@@ -2864,16 +2864,17 @@ async function captureScreen() {
   const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
   const src = sources.find((x) => String(x.display_id) === String(d.id)) || sources[0];
   if (!src || src.thumbnail.isEmpty()) throw new Error('sin imagen');
-  return src.thumbnail.toJPEG(92);
+  // PNG (de serie): sin pérdida, exactamente lo que se ve en pantalla (5-10 MB a 1440p) · JPEG al 95 %: casi igual y ocupa 1-2 MB
+  return loadStore().settings.shotFormat === 'jpg' ? { buf: src.thumbnail.toJPEG(95), ext: 'jpg' } : { buf: src.thumbnail.toPNG(), ext: 'png' };
 }
 
 async function takeScreenshot() {
   try {
     if (overlay && !overlay.isDestroyed() && overlay.isVisible()) { overlay.hide(); await sleep(180); } // que no salga el overlay
-    const buf = await captureScreen();
+    const shot = await captureScreen();
     const a = tracker.active;
-    shots.save(app.getPath('userData'), a ? a.id : null, buf);
-    if (win && !win.isDestroyed()) win.webContents.send('shots:changed', a ? a.id : null);
+    shots.save(app.getPath('userData'), a ? a.id : null, shot.buf, Date.now(), shot.ext);
+    if (win && !win.isDestroyed()) { win.webContents.send('shot:taken'); win.webContents.send('shots:changed', a ? a.id : null); } // shot:taken: sonido de cámara
     showToast(a ? `Captura guardada en «${a.name}»` : 'Captura guardada (no hay juego detectado)');
     return { ok: true };
   } catch {
@@ -3381,6 +3382,20 @@ ipcMain.handle('overlay:hide', () => { if (overlay && !overlay.isDestroyed()) ov
 ipcMain.handle('shots:list', (_e, id) => shots.list(app.getPath('userData'), id));
 ipcMain.handle('shots:recent', (_e, n) => shots.recent(app.getPath('userData'), Number(n) || 12));
 ipcMain.handle('shots:delete', (_e, file) => shots.remove(app.getPath('userData'), file));
+ipcMain.handle('shots:all', () => shots.all(app.getPath('userData')));
+// Miniatura JPEG de 480 px de una captura (se crea la primera vez y se guarda en screenshots/.thumbs). Devuelve su ruta
+ipcMain.handle('shots:thumb', (_e, file) => {
+  const ud = app.getPath('userData'), f = shots.inShots(ud, file);
+  if (!f) return null;
+  const t = shots.thumbPath(ud, f);
+  try { if (fs.statSync(t).mtimeMs >= fs.statSync(f).mtimeMs) return t; } catch { /* aún no existe */ }
+  try {
+    const im = nativeImage.createFromPath(f); if (im.isEmpty()) return null;
+    fs.mkdirSync(path.dirname(t), { recursive: true });
+    fs.writeFileSync(t, im.resize({ width: 480, quality: 'good' }).toJPEG(82));
+    return t;
+  } catch { return null; }
+});
 ipcMain.handle('shots:openFolder', async (_e, id) => {
   const dir = shots.dirFor(app.getPath('userData'), id);
   fs.mkdirSync(dir, { recursive: true });

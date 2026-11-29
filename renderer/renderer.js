@@ -993,6 +993,10 @@ async function renderProfile() {
       sg.append(cell);
     });
     shotsCard = card('Capturas recientes', '', sg);
+    const more = el('button', 'pf-more ghost small', '[[image]] Ver todas'); more.type = 'button';
+    window.api.allShots && window.api.allShots().then((l) => { if (l && l.length) more.textContent = `Ver todas (${l.length})`; }).catch(() => {});
+    more.onclick = () => openShotGallery(byFolder);
+    shotsCard.append(more);
   } else {
     const p = el('p', 'hint');
     p.append(document.createTextNode(overlayOn ? 'Todavía no hay capturas. Mientras juegas pulsa ' : 'Las capturas están desactivadas (actívalas en Configuración > Al jugar). Atajo: '), el('span', 'kbd', hotkeys.shot), document.createTextNode('.'));
@@ -3792,6 +3796,71 @@ let lightboxEl = null, lightboxGo = null;
 function closeLightbox() {
   if (lightboxEl) { lightboxEl.remove(); lightboxEl = null; lightboxGo = null; }
 }
+// ---------- Galería con todas las capturas (desde el perfil) ----------
+// Miniaturas ligeras (las crea Comptus la primera vez que se ven) y, al pulsar una, el visor grande con todas
+async function openShotGallery(byFolder) {
+  const r = await window.api.allShots().catch(() => []); const list = Array.isArray(r) ? r : [];
+  const back = el('div', 'modal sg-back'), box = el('div', 'modal-box sg-box');
+  const head = el('div', 'sg-head');
+  const title = el('h2');
+  const sel = document.createElement('select');
+  const gname = (f) => (byFolder.get(f) ? byFolder.get(f).name : 'Otros');
+  const close = el('button', 'ghost', 'Cerrar'); close.type = 'button';
+  head.append(title, sel, close);
+  const grid = el('div', 'sg-grid');
+  let changed = false;
+  // título y filtro (con cuántas hay de cada juego), también después de borrar
+  const fillHead = () => {
+    title.textContent = `Todas las capturas · ${list.length}`;
+    const cur = sel.value, folders = [...new Set(list.map((x) => x.folder))].sort((a, b) => gname(a).localeCompare(gname(b), 'es'));
+    sel.replaceChildren(new Option('Todos los juegos', ''), ...folders.map((f) => new Option(`${gname(f)} (${list.filter((x) => x.folder === f).length})`, f)));
+    sel.value = folders.includes(cur) ? cur : '';
+  };
+  // las miniaturas se piden al acercarse a la vista (no todas de golpe)
+  const io = new IntersectionObserver((ents) => {
+    for (const en of ents) {
+      if (!en.isIntersecting) continue;
+      const im = en.target; io.unobserve(im);
+      window.api.shotThumb(im.dataset.file).then((t) => { im.src = fileUrl(t || im.dataset.file); }).catch(() => { im.src = fileUrl(im.dataset.file); });
+    }
+  }, { root: grid, rootMargin: '400px' });
+  const paint = () => {
+    const keep = grid.scrollTop;
+    io.disconnect(); grid.replaceChildren();
+    const shown = sel.value ? list.filter((x) => x.folder === sel.value) : list;
+    if (!shown.length) { grid.append(el('p', 'hint', 'No hay capturas.')); return; }
+    const viewer = shown.map((x) => ({ full: fileUrl(x.path), thumb: fileUrl(x.path) }));
+    shown.forEach((x, i) => {
+      const cell = el('div', 'sg-shot'); cell.title = 'Ver en grande';
+      const im = el('img'); im.alt = gname(x.folder); im.decoding = 'async'; im.dataset.file = x.path;
+      const cap = el('div', 'pf-shot-cap');
+      cap.append(el('span', 'pf-shot-game', gname(x.folder)), el('span', 'pf-shot-date', new Date(x.time).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' })));
+      // borrar: primer clic pide confirmación (3,5 s), el segundo la borra
+      const del = el('button', 'sg-del', '[[trash]]'); del.type = 'button'; del.title = 'Borrar esta captura';
+      let armT = 0;
+      del.onclick = async (e) => {
+        e.stopPropagation();
+        if (!del.classList.contains('armed')) { del.classList.add('armed'); rich(del, '[[trash]] ¿Borrar?'); clearTimeout(armT); armT = setTimeout(() => { del.classList.remove('armed'); rich(del, '[[trash]]'); }, 3500); return; }
+        clearTimeout(armT);
+        const ok = await window.api.deleteShot(x.path).catch(() => false);
+        if (!ok) { toast('No se pudo borrar la captura'); return; }
+        list.splice(list.indexOf(x), 1); changed = true;
+        fillHead(); paint();
+      };
+      cell.append(im, cap, del); cell.onclick = () => openLightbox(viewer, i);
+      grid.append(cell); io.observe(im);
+    });
+    grid.scrollTop = keep;
+  };
+  sel.onchange = () => { grid.scrollTop = 0; paint(); };
+  const shut = () => { io.disconnect(); back.remove(); document.removeEventListener('keydown', onKey, true); if (changed && state.filter === 'profile') render(); }; // el perfil vuelve a mostrar las recientes que quedan
+  const onKey = (e) => { if (e.key === 'Escape' && !lightboxEl) { e.stopPropagation(); shut(); } };
+  document.addEventListener('keydown', onKey, true);
+  close.onclick = shut; back.onclick = (e) => { if (e.target === back) shut(); };
+  box.append(head, grid); back.append(box); document.body.append(back);
+  fillHead(); paint();
+}
+
 function openLightbox(shots, start) {
   closeLightbox();
   let i = start;
@@ -4240,10 +4309,10 @@ function applyUiFont(id, save) {
 }
 
 // ---------- Efectos de sonido (renderer/uisound.js) ----------
-let uiSound = { pack: 'soft', vol: 40, hover: true };
+let uiSound = { pack: 'soft', vol: 40, hover: true, shot: true };
 function applyUiSound(save) {
   if (window.UISound) UISound.configure(uiSound);
-  $('#uiSound').value = uiSound.pack; $('#uiSoundVol').value = uiSound.vol; $('#uiSoundHover').checked = uiSound.hover;
+  $('#uiSound').value = uiSound.pack; $('#uiSoundVol').value = uiSound.vol; $('#uiSoundHover').checked = uiSound.hover; $('#shotSound').checked = uiSound.shot !== false;
   $('#uiSoundVol').disabled = $('#uiSoundHover').disabled = uiSound.pack === 'off';
   if (save) { clearTimeout(applyUiSound.t); applyUiSound.t = setTimeout(() => window.api.setSettings({ uiSound }), 250); }
 }
@@ -4251,6 +4320,9 @@ $('#uiSound').onchange = (e) => { uiSound.pack = e.target.value; applyUiSound(tr
 $('#uiSoundVol').oninput = (e) => { uiSound.vol = +e.target.value; applyUiSound(true); };
 $('#uiSoundVol').onchange = () => { if (window.UISound) UISound.play('click', true); }; // al soltar, se oye cómo queda
 $('#uiSoundHover').onchange = (e) => { uiSound.hover = e.target.checked; applyUiSound(true); };
+$('#shotFormat').onchange = (e) => window.api.setSettings({ shotFormat: e.target.value === 'jpg' ? 'jpg' : 'png' });
+$('#shotSound').onchange = (e) => { uiSound.shot = e.target.checked; applyUiSound(true); if (uiSound.shot && window.UISound) UISound.shutter(); };
+if (window.api.onShotTaken) window.api.onShotTaken(() => { if (window.UISound) UISound.shutter(); }); // captura tomada (también mientras juegas)
 
 let myThemes = []; // temas propios: { id, name, bg, panel, text, accent, accent2 }
 function chooseTheme(p) {
@@ -5366,6 +5438,7 @@ window.api.gameState().then(applyRunState).catch(() => {});
   applyUiFont(s && s.uiFont, false);
   if (s && s.uiSound && typeof s.uiSound === 'object') uiSound = { ...uiSound, ...s.uiSound, pack: ['soft', 'digital', 'glass', 'retro', 'wood', 'mech', 'space', 'bubble', 'off'].includes(s.uiSound.pack) ? s.uiSound.pack : 'soft', vol: Math.max(5, Math.min(100, +s.uiSound.vol || 40)) };
   applyUiSound(false);
+  $('#shotFormat').value = s && s.shotFormat === 'jpg' ? 'jpg' : 'png';
   myThemes = Array.isArray(s && s.myThemes) ? s.myThemes.filter((t) => t && t.id && t.name) : [];
   if (s && s.cardSize) cardSize = s.cardSize;
   if (s && s.cardSizes && typeof s.cardSizes === 'object') { cardSizes = { ...s.cardSizes }; curScreen = screenKey(); if (cardSizes[curScreen]) cardSize = cardSizes[curScreen]; }

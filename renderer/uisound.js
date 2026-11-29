@@ -232,8 +232,27 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(hook, 500)); else setTimeout(hook, 500);
   setTimeout(hook, 4000); // la campana se monta un poco después
 
+  // Obturador de cámara (al tomar una captura): dos golpes secos de cortinilla con un poco de cuerpo grave. Suena aunque
+  // Comptus no tenga el foco (estás jugando) y sea cual sea el estilo; solo lo para «Sin sonido» del estilo o su propia casilla
+  function shutter() {
+    if (cfg.pack === 'off' || cfg.shot === false) return;
+    try {
+      // como una réflex de carrete: «clic» (sube el espejo) · «clac» (cierra la cortinilla) · arrastre de la película (trinquete)
+      const k = (at, bp, ring, thump) => [
+        { noise: 1, dur: 0.016, vol: 0.3, bp, q: 0.8, at, attack: 0.0005 },               // el golpe seco
+        { noise: 1, dur: 0.045, vol: 0.14, bp: bp * 1.8, q: 4, at, attack: 0.001 },         // brillo metálico del mecanismo
+        { f: ring, dur: 0.06, vol: 0.1, at, attack: 0.0008, bell: 0.5 },                   // resonancia corta de la carcasa
+        { f: thump, f2: thump * 0.55, dur: 0.075, vol: 0.2, at, attack: 0.001 },            // cuerpo grave
+      ];
+      const wind = [];
+      for (let n = 0; n < 8; n++) wind.push({ noise: 1, dur: 0.01, vol: 0.22 - n * 0.01, bp: 2600 + (n % 2) * 500, q: 2.5, at: 0.2 + n * 0.022, attack: 0.0005 });
+      const all = [...k(0, 3800, 2300, 190), ...k(0.09, 3000, 1900, 150), { noise: 1, dur: 0.05, vol: 0.05, bp: 1400, q: 0.6, at: 0.1 }, ...wind];
+      many(all.map((n) => ({ ...n, vol: n.vol * 0.75 }))); // volumen del conjunto: las partes de cada golpe suenan a la vez y sus picos se suman
+    } catch { /* sin audio */ }
+  }
   window.UISound = {
     configure(c) { Object.assign(cfg, c || {}); },
+    shutter,
     play: (name, force, ...args) => play(name, force, ...args),
     packs: () => Object.keys(PACKS),
     // muestra al elegir estilo: unas cuantas acciones seguidas para oír su carácter

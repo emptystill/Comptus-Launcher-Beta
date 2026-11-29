@@ -78,17 +78,18 @@ function gpuTemp(a, g) {
 }
 
 // ---- contadores PDH ----
-let pdh = null; // { q, eng, pmem }
+let pdh = null; // { q, eng, pmem, amem }
 function pdhInit(a) {
   if (pdh !== null || !a.pdhOpen) return pdh;
   pdh = false;
   try {
     const q = [null]; if (a.pdhOpen(null, 0, q) !== 0) return pdh;
-    const c1 = [null], c2 = [null];
+    const c1 = [null], c2 = [null], c3 = [null];
     if (a.pdhAdd(q[0], '\\GPU Engine(*)\\Utilization Percentage', 0, c1) !== 0) return pdh;
-    a.pdhAdd(q[0], '\\GPU Process Memory(*)\\Dedicated Usage', 0, c2);
+    a.pdhAdd(q[0], '\\GPU Process Memory(*)\\Dedicated Usage', 0, c2); // por proceso: lo que gasta el juego
+    a.pdhAdd(q[0], '\\GPU Adapter Memory(*)\\Dedicated Usage', 0, c3); // por tarjeta: la VRAM usada de verdad (la del Administrador de tareas)
     a.pdhCollect(q[0]); // la primera lectura solo sirve de referencia
-    pdh = { q: q[0], eng: c1[0], pmem: c2[0] };
+    pdh = { q: q[0], eng: c1[0], pmem: c2[0], amem: c3[0] };
   } catch { pdh = false; }
   return pdh;
 }
@@ -154,13 +155,15 @@ function sample(gamePids = []) {
     }
     if (eng.size) out.gpu = Math.min(100, Math.round(Math.max(...eng.values())));
     if (pids.length) gGpu = gEng.size ? Math.min(100, Math.round(Math.max(...gEng.values()))) : 0;
+    // VRAM usada: el contador de la tarjeta. Sumar la de cada proceso contaba varias veces la memoria compartida
+    // entre programas (el juego, el overlay, Wallpaper Engine…) y podía pasar del total (p. ej. 16/12 GB)
     let used = 0;
+    for (const it of pdhItems(a, q.amem)) if (!g || it.name.includes(g.luid)) used += it.value;
     for (const it of pdhItems(a, q.pmem)) {
       if (g && !it.name.includes(g.luid)) continue;
-      used += it.value;
       if (set.has(pidOf(it.name))) gVram += it.value;
     }
-    if (used) out.vramUsed = used;
+    if (used) out.vramUsed = g && g.vramTotal ? Math.min(used, g.vramTotal) : used;
   }
   if (pids.length && (gAny || gGpu)) {
     out.game = { ram: gRam || null, cpu: gCpuOk ? Math.min(100, Math.round(100 * gCpu / a.cores)) : null, gpu: gGpu, vram: gVram || null };

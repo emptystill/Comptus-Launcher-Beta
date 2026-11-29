@@ -20,7 +20,7 @@ const META_MAX = ['playTime', 'lastPlayed']; // se quedan con el mayor
 const SETTING_KEYS = ['theme', 'myThemes', 'collections', 'cardSize', 'cardSizes', 'cardShape', 'cardView', 'hideNames', 'wideLogos', 'boxTransp',
   'transitions', 'autoBgColors', 'gameBg', 'autoCollBg', 'autoTheme', 'sizeAnim', 'onlyInstalled', 'diceMode', 'diceSkip', 'hotkeys', 'padOverlay',
   'padOverlayBtns', 'overlay', 'overlayAny', 'overlayPerf', 'newsNotify', 'eventNotify', 'wishNotify', 'freeNotify', 'freeNotifyDlc', 'nowPlaying',
-  'gameMode', 'cleanAge', 'sgdbKinds', 'sgdbReplace', 'couch', 'showOwned', 'ubisoftViaStore', 'navCollapsed', 'filterOpen', 'sideMini', 'achRing', 'cardPreview', 'cardTilt', 'bgMotion', 'uiFont', 'uiSound'];
+  'gameMode', 'cleanAge', 'sgdbKinds', 'sgdbReplace', 'couch', 'showOwned', 'ubisoftViaStore', 'navCollapsed', 'filterOpen', 'sideMini', 'achRing', 'cardPreview', 'cardTilt', 'bgMotion', 'uiFont', 'uiSound', 'shotFormat'];
 
 const isObj = (o) => o && typeof o === 'object' && !Array.isArray(o);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);

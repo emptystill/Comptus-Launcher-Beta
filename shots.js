@@ -11,11 +11,12 @@ function stamp(t) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
 }
 
-function save(ud, id, buffer, t = Date.now()) {
+function save(ud, id, buffer, t = Date.now(), ext = 'jpg') {
   const dir = dirFor(ud, id);
   fs.mkdirSync(dir, { recursive: true });
-  let file = path.join(dir, `${stamp(t)}.jpg`);
-  for (let n = 2; fs.existsSync(file); n++) file = path.join(dir, `${stamp(t)}_${n}.jpg`);
+  const e = ext === 'png' ? 'png' : 'jpg';
+  let file = path.join(dir, `${stamp(t)}.${e}`);
+  for (let n = 2; fs.existsSync(file); n++) file = path.join(dir, `${stamp(t)}_${n}.${e}`);
   fs.writeFileSync(file, buffer);
   return file;
 }
@@ -36,7 +37,7 @@ function list(ud, id) {
 // `folder` es el nombre de la carpeta del juego (su id pasado por `safe`).
 function recent(ud, limit = 12) {
   let dirs = [];
-  try { dirs = fs.readdirSync(root(ud), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { return []; }
+  try { dirs = fs.readdirSync(root(ud), { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('.')).map((d) => d.name); } catch { return []; } // .thumbs: miniaturas, no capturas
   const out = [];
   for (const folder of dirs) {
     let names = [];
@@ -49,15 +50,22 @@ function recent(ud, limit = 12) {
       out.push({ path: file, time, folder });
     }
   }
-  return out.sort((a, b) => b.time - a.time).slice(0, Math.max(1, Math.min(60, limit)));
+  out.sort((a, b) => b.time - a.time);
+  return limit === Infinity ? out : out.slice(0, Math.max(1, Math.min(60, limit)));
 }
+// Todas las capturas de todos los juegos, de la más nueva a la más antigua (la galería del perfil)
+const all = (ud) => recent(ud, Infinity);
+// Miniatura de una captura (para la galería: las PNG pesan 5-10 MB): screenshots/.thumbs/<carpeta>__<archivo>.jpg
+const thumbPath = (ud, file) => path.join(root(ud), '.thumbs', path.basename(path.dirname(file)) + '__' + path.basename(file).replace(/\.(jpe?g|png)$/i, '') + '.jpg');
+const inShots = (ud, file) => { const r = path.resolve(root(ud)) + path.sep, f = path.resolve(String(file || '')); return f.startsWith(r) && !f.includes(path.sep + '.thumbs' + path.sep) && /\.(jpe?g|png)$/i.test(f) ? f : null; };
 
 // Solo se borra dentro de la carpeta de capturas (nunca una ruta cualquiera)
 function remove(ud, file) {
   const r = path.resolve(root(ud)) + path.sep;
   const f = path.resolve(String(file || ''));
   if (!f.startsWith(r) || !/\.(jpe?g|png)$/i.test(f)) return false;
+  try { fs.unlinkSync(thumbPath(ud, f)); } catch { /* sin miniatura */ }
   try { fs.unlinkSync(f); return true; } catch { return false; }
 }
 
-module.exports = { save, list, recent, remove, dirFor, root, safe };
+module.exports = { save, list, recent, all, remove, dirFor, root, safe, thumbPath, inShots };
