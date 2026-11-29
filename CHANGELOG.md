@@ -1134,6 +1134,9 @@ En el estilo «Xbox 360 (panel moderno)» del modo consola, cada apartado imita 
 ## 1.84.42 · Xbox 360: resumen del juego mejor repartido
 El resumen pone en una sola fila las fichas, el tráiler/capturas y, a la derecha, la portada con los datos. Antes los datos caían bajo el tráiler y se montaban con la barra de ayuda.
 
+## 1.84.125
+- **Ventana «Juego iniciado»: tu portada en todos los juegos, pese lo que pese.** Las imágenes se convertían para pasarlas a la ventana y las de más de 12 MB (p. ej. la portada de GTA V Enhanced, 13,9 MB, o la de Gears of War: E-Day, 39 MB) caían a la cabecera horizontal de Steam. Ahora la ventana se carga desde un archivo y lee las imágenes directamente del disco, como la biblioteca: cualquier tamaño y formato (WebP, animadas…). Si esa carga fallara, se abre como antes con las imágenes de la tienda.
+
 ## 1.84.124
 - **Ventana «Juego iniciado»: usa tu portada vertical.** Con una portada propia en WebP (p. ej. la de The Division 2 de tu carpeta Comptus Media), la ventana no podía leerla (`nativeImage` no admite WebP) y usaba la alternativa, la cabecera horizontal de Steam, que salía recortada. Ahora, si no se puede convertir, el archivo se pasa tal cual y lo pinta la ventana, igual que la biblioteca; va en una etiqueta `<img>` y no como fondo CSS, porque Chromium descarta en CSS las direcciones de más de 2 MB y una portada WebP de varios MB salía en blanco. Además, el recuadro es siempre vertical 2:3 y la imagen se ve entera: si alguna portada no es 2:3, los huecos se rellenan con la misma imagen desenfocada y oscurecida. (Sustituye al arreglo de la 1.84.122, que cambiaba la forma del recuadro.)
 - **Ventana «Juego iniciado»: más tiempo a la vista y no se cierra con el ratón encima.** Ahora se queda al menos 7 s (antes 4,5 s) y, mientras tengas el ratón sobre ella, no se cierra aunque el juego ya esté en marcha; al quitarlo, se cierra a los 2,5 s.

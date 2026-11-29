@@ -520,20 +520,16 @@ function closeLaunchPopup() {
   try { if (!w.isDestroyed()) w.close(); } catch { /* ya cerrada */ }
 }
 // La portada de la ventana: siempre vertical (2:3), como en la biblioteca, y la imagen ENTERA (contain); si no es 2:3, los
-// huecos se rellenan con la misma imagen ampliada, desenfocada y oscurecida (.cvb). Va en <img> y no como fondo CSS: Chromium
-// descarta en CSS las direcciones de más de 2 MB, y una portada WebP propia de varios MB salía en blanco
-function popImage(src, wide) { // la imagen como data URL (la ventana no puede leer archivos locales) o la URL https tal cual
+// huecos se rellenan con la misma imagen ampliada, desenfocada y oscurecida (.cvb).
+// La ventana se carga desde un archivo (no desde data:), así que lee las imágenes del disco con file://, igual que la
+// biblioteca: cualquier formato (WebP, AVIF, animadas…) y cualquier tamaño. Antes se convertían a data URL y las portadas
+// propias de más de 12 MB (p. ej. GTA V Enhanced, 13,9 MB) o en WebP caían a la cabecera horizontal de Steam
+function popImage(src) {
   try {
-    if (!src) return '';
-    if (/^https?:/i.test(src)) return src;
-    const im = nativeImage.createFromPath(src);
-    if (!im.isEmpty()) return (wide ? im.resize({ width: 640, quality: 'good' }) : im.resize({ height: 360, quality: 'good' })).toDataURL();
-    // nativeImage no lee WebP (ni AVIF…): se pasa el archivo tal cual y lo pinta la ventana, que sí sabe (antes se usaba la
-    // alternativa, la cabecera horizontal de Steam, y una portada propia en WebP salía horizontal y recortada)
-    const types = { webp: 'image/webp', avif: 'image/avif', gif: 'image/gif', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', bmp: 'image/bmp' };
-    const t = types[path.extname(src).slice(1).toLowerCase()];
-    if (!t || fs.statSync(src).size > 12 * 1024 * 1024) return '';
-    return `data:${t};base64,${fs.readFileSync(src).toString('base64')}`;
+    if (!src || typeof src !== 'string') return '';
+    if (/^(https?:|file:)/i.test(src)) return src;
+    if (!path.isAbsolute(src) || !fs.existsSync(src)) return '';
+    return pathToFileURL(src).href;
   } catch { return ''; }
 }
 // Diseño propio de Comptus: banner del juego desenfocado de fondo, portada inclinada con brillo de acento, marca «COMPTUS»
@@ -584,9 +580,9 @@ function showLaunchPopup(g, error) {
     if (couchOn) return;
     const prov = providers.find((p) => p.id === g.source);
     const th = loadStore().settings.theme || {};
-    // (portada propia en WebP: popImage la pasa tal cual; si no se puede leer, se usa la alternativa)
+    // la portada de la biblioteca; si no existe el archivo, la alternativa
     const data = { name: g.name, cover: popImage(g.cover) || popImage(g.coverFallback),
-      banner: popImage(g.bannerSm || g.banner, true) || popImage(g.bannerFallback, true),
+      banner: popImage(g.bannerSm || g.banner) || popImage(g.bannerFallback),
       accent: th.accent || '#6c8cff', panel: th.panel || '#171a21', text: th.text || '#e8eaf0',
       kind: error ? 'No se pudo iniciar' : 'Iniciando juego', status: error ? 'No se pudo abrir' : 'Iniciando…', msg: error || '', state: error ? 'error' : '',
       button: prov && prov.openUri ? `Abrir ${prov.name}` : '' };
@@ -595,7 +591,7 @@ function showLaunchPopup(g, error) {
     const W = 360, H = 560; // vertical, como una carta
     const pw = new BrowserWindow({ width: W, height: H, x: Math.round(area.x + (area.width - W) / 2), y: Math.round(area.y + (area.height - H) / 2),
       frame: false, transparent: true, resizable: false, movable: true, alwaysOnTop: true, skipTaskbar: true, show: false, focusable: true, hasShadow: false,
-      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+      webPreferences: { contextIsolation: true, nodeIntegration: false } }); // sin «sandbox»: con él no carga la página desde archivo (como la pantalla de inicio)
     // nivel más alto que el de las ventanas «iniciando» de Steam, Ubisoft Connect… (también siempre encima y centradas):
     // con 'floating' la tapaban al instante y parecía que se cerraba en un parpadeo (el registro decía 7 s abierta)
     pw.setAlwaysOnTop(true, 'screen-saver');
@@ -612,7 +608,14 @@ function showLaunchPopup(g, error) {
     // y mientras esté abierta, vuelve a ponerse delante cada medio segundo (sin quitar el foco): esas ventanas salen después
     const keepTop = setInterval(() => { try { if (pw.isDestroyed()) return clearInterval(keepTop); if (pw.isVisible()) pw.moveTop(); } catch { clearInterval(keepTop); } }, 500);
     pw.on('closed', () => { clearInterval(keepTop); if (launchPop && launchPop.win === pw) { clearTimeout(launchPop.timer); launchPop = null; } });
-    pw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(LAUNCH_HTML(audiowideCss()))).then(async () => {
+    // desde un archivo para poder leer las imágenes locales (file://); si no se puede escribir, como antes (sin imágenes locales)
+    let page = null;
+    try { page = path.join(app.getPath('userData'), 'launch-popup.html'); fs.writeFileSync(page, LAUNCH_HTML(audiowideCss())); } catch { page = null; }
+    const asData = () => { // sin archivo no se leen imágenes del disco: se usan las de internet (las de la tienda)
+      for (const [k, alt] of [['cover', g.coverFallback], ['banner', g.bannerFallback]]) if (/^file:/i.test(data[k])) data[k] = /^https?:/i.test(alt || '') ? alt : '';
+      return pw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(LAUNCH_HTML(audiowideCss())));
+    };
+    (page ? pw.loadFile(page).catch(() => (pw.isDestroyed() ? null : asData())) : asData()).then(async () => {
       if (pw.isDestroyed()) return;
       // se rellena y se ajusta el alto de la ventana a la tarjeta (sin botón, p. ej. en un juego local, sobraba espacio abajo)
       let h = 0;
