@@ -519,13 +519,21 @@ function closeLaunchPopup() {
   const w = launchPop.win; launchPop = null;
   try { if (!w.isDestroyed()) w.close(); } catch { /* ya cerrada */ }
 }
+// La portada de la ventana: siempre vertical (2:3), como en la biblioteca, y la imagen ENTERA (contain); si no es 2:3, los
+// huecos se rellenan con la misma imagen ampliada, desenfocada y oscurecida (.cvb). Va en <img> y no como fondo CSS: Chromium
+// descarta en CSS las direcciones de más de 2 MB, y una portada WebP propia de varios MB salía en blanco
 function popImage(src, wide) { // la imagen como data URL (la ventana no puede leer archivos locales) o la URL https tal cual
   try {
     if (!src) return '';
     if (/^https?:/i.test(src)) return src;
     const im = nativeImage.createFromPath(src);
-    if (im.isEmpty()) return '';
-    return (wide ? im.resize({ width: 640, quality: 'good' }) : im.resize({ height: 360, quality: 'good' })).toDataURL();
+    if (!im.isEmpty()) return (wide ? im.resize({ width: 640, quality: 'good' }) : im.resize({ height: 360, quality: 'good' })).toDataURL();
+    // nativeImage no lee WebP (ni AVIF…): se pasa el archivo tal cual y lo pinta la ventana, que sí sabe (antes se usaba la
+    // alternativa, la cabecera horizontal de Steam, y una portada propia en WebP salía horizontal y recortada)
+    const types = { webp: 'image/webp', avif: 'image/avif', gif: 'image/gif', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', bmp: 'image/bmp' };
+    const t = types[path.extname(src).slice(1).toLowerCase()];
+    if (!t || fs.statSync(src).size > 12 * 1024 * 1024) return '';
+    return `data:${t};base64,${fs.readFileSync(src).toString('base64')}`;
   } catch { return ''; }
 }
 // Diseño propio de Comptus: banner del juego desenfocado de fondo, portada inclinada con brillo de acento, marca «COMPTUS»
@@ -542,8 +550,9 @@ box-shadow:0 0 0 1px rgba(0,0,0,.4),0 0 26px color-mix(in srgb,var(--a) 28%,tran
 @keyframes in{from{opacity:0;transform:translateY(12px) scale(.97)}to{opacity:1;transform:none}}
 .bg{position:absolute;inset:-30px;background:center/cover no-repeat;filter:blur(18px) saturate(1.25);opacity:.55}
 .bg::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,color-mix(in srgb,var(--p) 40%,transparent),color-mix(in srgb,var(--p) 95%,transparent) 60%)}
-.cv{position:relative;width:176px;height:264px;flex:none;border-radius:12px;background:#111 center/cover no-repeat;transform:rotate(-3deg);transition:width .2s ease;
+.cv{position:relative;width:176px;height:264px;flex:none;border-radius:12px;overflow:hidden;background:#111;transform:rotate(-3deg);
 box-shadow:0 0 0 2px color-mix(in srgb,var(--a) 75%,transparent),0 0 22px color-mix(in srgb,var(--a) 45%,transparent),0 10px 24px rgba(0,0,0,.6)}
+.cv img{position:absolute;display:block}.cv img:not([src]){display:none}.cvb{inset:-12px;width:calc(100% + 24px);height:calc(100% + 24px);object-fit:cover;filter:blur(12px) brightness(.55) saturate(1.2)}.cvf{inset:0;width:100%;height:100%;object-fit:contain}
 .tx{position:relative;width:100%;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px}
 .br{font-family:Au,'Segoe UI',sans-serif;font-size:13px;letter-spacing:.14em;color:var(--a)}.br span{font-family:'Segoe UI',sans-serif;letter-spacing:.02em;color:color-mix(in srgb,var(--t) 70%,transparent);font-size:14px;margin-left:6px}
 .n{font-size:22px;font-weight:800;line-height:1.2;text-wrap:balance;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-shadow:0 2px 10px rgba(0,0,0,.5)}
@@ -559,13 +568,14 @@ box-shadow:0 0 0 2px color-mix(in srgb,var(--a) 75%,transparent),0 0 22px color-
 @keyframes run{from{left:-30%}to{left:100%}}.ok .pb i{left:0;width:100%;animation:none;background:#5ba32b}.er .pb i{left:0;width:100%;animation:none;background:#d9534f}
 .x{position:absolute;top:10px;right:12px;width:28px;height:28px;border:0;border-radius:8px;background:none;color:color-mix(in srgb,var(--t) 60%,transparent);font-size:20px;line-height:1;cursor:pointer;z-index:2}
 .x:hover{background:rgba(255,255,255,.1);color:var(--t)}
-</style></head><body><div class="w" id="w"><div class="bg" id="bg"></div><div class="cv" id="cv"></div><div class="tx">
+</style></head><body><div class="w" id="w"><div class="bg" id="bg"></div><div class="cv" id="cv"><img class="cvb" id="cvb" alt=""><img class="cvf" id="cvf" alt=""></div><div class="tx">
 <div class="br">COMPTUS<span id="k">· Iniciando juego</span></div><div class="n" id="n"></div>
 <div class="s"><i></i><span id="s">Iniciando…</span></div><div class="m" id="m"></div><div class="ac"><button class="b" id="b" hidden></button></div></div>
 <div class="pb"><i></i></div><button class="x" title="Cerrar" onclick="location.href='comptus-pop://close'">×</button></div>
-<script>function set(d){const $=(i)=>document.getElementById(i),R=document.body.style;
+<script>{const w=document.getElementById('w');w.onmouseenter=()=>{location.href='comptus-pop://hold'};w.onmouseleave=()=>{location.href='comptus-pop://release'};}
+function set(d){const $=(i)=>document.getElementById(i),R=document.body.style;
 for(const[k,v]of[['--a',d.accent],['--p',d.panel],['--t',d.text]])if(v)R.setProperty(k,v);
-const u=(x)=>'url("'+String(x).replace(/"/g,'%22')+'")';if(d.cover!=null){$('cv').style.backgroundImage=d.cover?u(d.cover):'';if(d.cover){const im=new Image();im.onload=()=>{const r=im.naturalWidth/im.naturalHeight;if(r>0)$('cv').style.width=Math.round(Math.min(220,Math.max(150,264*r)))+'px';};im.src=d.cover;}}if(d.banner!=null)$('bg').style.backgroundImage=d.banner?u(d.banner):'';
+const u=(x)=>'url("'+String(x).replace(/"/g,'%22')+'")';if(d.cover!=null)for(const i of ['cvb','cvf']){if(d.cover)$(i).src=d.cover;else $(i).removeAttribute('src');}if(d.banner!=null)$('bg').style.backgroundImage=d.banner?u(d.banner):'';
 if(d.name!=null)$('n').textContent=d.name;if(d.kind!=null)$('k').textContent='· '+d.kind;if(d.status!=null)$('s').textContent=d.status;$('m').textContent=d.msg||'';
 const w=$('w');w.classList.toggle('ok',d.state==='ok');w.classList.toggle('er',d.state==='error');
 const b=$('b');if(d.button){b.hidden=false;b.textContent=d.button;b.onclick=()=>{location.href='comptus-pop://open'};}else if(d.button!==undefined)b.hidden=true;}</script></body></html>`;
@@ -574,7 +584,7 @@ function showLaunchPopup(g, error) {
     if (couchOn) return;
     const prov = providers.find((p) => p.id === g.source);
     const th = loadStore().settings.theme || {};
-    // (una imagen WebP local no se puede leer: se usa la alternativa)
+    // (portada propia en WebP: popImage la pasa tal cual; si no se puede leer, se usa la alternativa)
     const data = { name: g.name, cover: popImage(g.cover) || popImage(g.coverFallback),
       banner: popImage(g.bannerSm || g.banner, true) || popImage(g.bannerFallback, true),
       accent: th.accent || '#6c8cff', panel: th.panel || '#171a21', text: th.text || '#e8eaf0',
@@ -586,15 +596,22 @@ function showLaunchPopup(g, error) {
     const pw = new BrowserWindow({ width: W, height: H, x: Math.round(area.x + (area.width - W) / 2), y: Math.round(area.y + (area.height - H) / 2),
       frame: false, transparent: true, resizable: false, movable: true, alwaysOnTop: true, skipTaskbar: true, show: false, focusable: true, hasShadow: false,
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
-    pw.setAlwaysOnTop(true, 'floating');
+    // nivel más alto que el de las ventanas «iniciando» de Steam, Ubisoft Connect… (también siempre encima y centradas):
+    // con 'floating' la tapaban al instante y parecía que se cerraba en un parpadeo (el registro decía 7 s abierta)
+    pw.setAlwaysOnTop(true, 'screen-saver');
     launchPop = { win: pw, id: g.id, timer: 0 };
     // los botones de la ventana «navegan» a comptus-pop://…; aquí se interceptan
     pw.webContents.on('will-navigate', (e, url) => {
       e.preventDefault();
+      // con el ratón encima no se cierra (para poder mirarla con calma); al quitarlo, se cierra al cabo de un momento
+      if (url.startsWith('comptus-pop://hold')) { if (launchPop && launchPop.win === pw) { launchPop.held = true; clearTimeout(launchPop.timer); } return; }
+      if (url.startsWith('comptus-pop://release')) { if (launchPop && launchPop.win === pw) { launchPop.held = false; clearTimeout(launchPop.timer); launchPop.timer = setTimeout(closeLaunchPopup, launchPop.done ? 2500 : 25000); } return; }
       if (url.startsWith('comptus-pop://open') && prov) { shell.openExternal(prov.openUri).catch(() => {}); }
       closeLaunchPopup();
     });
-    pw.on('closed', () => { if (launchPop && launchPop.win === pw) { clearTimeout(launchPop.timer); launchPop = null; } });
+    // y mientras esté abierta, vuelve a ponerse delante cada medio segundo (sin quitar el foco): esas ventanas salen después
+    const keepTop = setInterval(() => { try { if (pw.isDestroyed()) return clearInterval(keepTop); if (pw.isVisible()) pw.moveTop(); } catch { clearInterval(keepTop); } }, 500);
+    pw.on('closed', () => { clearInterval(keepTop); if (launchPop && launchPop.win === pw) { clearTimeout(launchPop.timer); launchPop = null; } });
     pw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(LAUNCH_HTML(audiowideCss()))).then(async () => {
       if (pw.isDestroyed()) return;
       // se rellena y se ajusta el alto de la ventana a la tarjeta (sin botón, p. ej. en un juego local, sobraba espacio abajo)
@@ -613,14 +630,15 @@ function showLaunchPopup(g, error) {
 // (si el juego arranca muy rápido, la ventana apenas se veía) y dejando el estado verde un momento a la vista.
 // La cuenta empieza cuando la ventana YA se ve: la segunda vez un juego arranca más rápido y se detectaba antes de que la
 // ventana terminara de mostrarse; se contaba como si llevara 0 s en pantalla y se cerraba casi al instante
-const LAUNCH_MIN_MS = 4500;
+const LAUNCH_MIN_MS = 7000;
 function launchPopupRunning(id) {
   if (!launchPop || launchPop.id !== id || launchPop.win.isDestroyed() || launchPop.done) return;
   launchPop.done = true;
   launchPop.win.webContents.executeJavaScript(`set(${JSON.stringify({ kind: 'Juego iniciado', status: 'En ejecución · ¡a jugar!', state: 'ok' })})`).catch(() => {});
+  if (launchPop.held) return; // el ratón está encima: se cierra al quitarlo
   clearTimeout(launchPop.timer);
   const pop = launchPop;
-  const schedule = () => { if (launchPop !== pop) return; clearTimeout(pop.timer); pop.timer = setTimeout(closeLaunchPopup, Math.max(1500, LAUNCH_MIN_MS - (Date.now() - pop.shownAt))); };
+  const schedule = () => { if (launchPop !== pop || pop.held) return; clearTimeout(pop.timer); pop.timer = setTimeout(closeLaunchPopup, Math.max(1500, LAUNCH_MIN_MS - (Date.now() - pop.shownAt))); };
   if (pop.shownAt) schedule(); else { pop.onShown = schedule; pop.timer = setTimeout(closeLaunchPopup, 25000); } // aún no se ve: espera a mostrarse
 }
 
