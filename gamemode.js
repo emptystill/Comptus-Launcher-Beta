@@ -31,4 +31,28 @@ async function perfScheme() {
 }
 async function setScheme(guid) { return (await powercfg(['/setactive', guid])) !== null; }
 
-module.exports = { activeScheme, schemes, perfScheme, setScheme, HIGH, ULTIMATE };
+// Tiempos de inactividad (apagar la pantalla, suspender, hibernar) de un plan, con corriente (ac) y con batería (dc), en segundos.
+// El plan de rendimiento trae los suyos (Alto rendimiento: pantalla a los 15 min) y al cambiar de plan las pantallas se
+// apagaban jugando aunque tu plan normal no las apague nunca: el modo juego solo debe cambiar el rendimiento.
+const IDLE = [['SUB_VIDEO', 'VIDEOIDLE'], ['SUB_SLEEP', 'STANDBYIDLE'], ['SUB_SLEEP', 'HIBERNATEIDLE']];
+async function readIdle(guid) {
+  const r = {};
+  for (const [sub, key] of IDLE) {
+    const out = await powercfg(['/query', guid, sub, key]); if (!out) continue;
+    // las dos últimas líneas con «0x…» son los valores actuales con corriente y con batería (vale en cualquier idioma)
+    const v = out.split(/\r?\n/).map((l) => /:\s*0x([0-9a-f]+)\s*$/i.exec(l)).filter(Boolean).map((m) => parseInt(m[1], 16));
+    if (v.length >= 2) r[key] = { sub, ac: v[v.length - 2], dc: v[v.length - 1] };
+  }
+  return r;
+}
+async function writeIdle(guid, vals) {
+  let ok = true;
+  for (const [key, x] of Object.entries(vals || {})) {
+    if (!x || !Number.isFinite(x.ac) || !Number.isFinite(x.dc) || !/^SUB_(VIDEO|SLEEP)$/.test(x.sub) || !IDLE.some((i) => i[1] === key)) continue;
+    ok = (await powercfg(['/setacvalueindex', guid, x.sub, key, String(x.ac)])) !== null && ok;
+    ok = (await powercfg(['/setdcvalueindex', guid, x.sub, key, String(x.dc)])) !== null && ok;
+  }
+  return ok;
+}
+
+module.exports = { activeScheme, schemes, perfScheme, setScheme, readIdle, writeIdle, HIGH, ULTIMATE };

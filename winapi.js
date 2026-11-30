@@ -12,6 +12,7 @@ function load() {
   try {
     const koffi = require('koffi');
     const u = koffi.load('user32.dll'), k = koffi.load('kernel32.dll');
+    const nt = koffi.load('ntdll.dll');
     let x = null; try { x = koffi.load('xinput1_4.dll'); } catch { /* Windows sin XInput 1.4 */ }
     api = {
       fg: u.func('void * __stdcall GetForegroundWindow()'),
@@ -20,6 +21,13 @@ function load() {
       query: k.func('int __stdcall QueryFullProcessImageNameW(void *h, uint32 flags, void *buf, _Inout_ uint32 *size)'),
       close: k.func('int __stdcall CloseHandle(void *h)'),
       enumProcs: k.func('int __stdcall K32EnumProcesses(void *ids, uint32 cb, _Out_ uint32 *needed)'),
+      suspend: nt.func('int32 __stdcall NtSuspendProcess(void *h)'),
+      resume: nt.func('int32 __stdcall NtResumeProcess(void *h)'),
+      setFg: u.func('int __stdcall SetForegroundWindow(void *h)'),
+      isWin: u.func('int __stdcall IsWindow(void *h)'),
+      winRect: u.func('int __stdcall GetWindowRect(void *h, void *r)'),
+      showWin: u.func('int __stdcall ShowWindow(void *h, int cmd)'),
+      isIconic: u.func('int __stdcall IsIconic(void *h)'),
       keybd: u.func('void __stdcall keybd_event(uint8 vk, uint8 scan, uint32 flags, uintptr_t extra)'),
       xget: x ? x.func('uint32 __stdcall XInputGetState(uint32 index, void *state)') : null,
       // XInputGetStateEx (sin nombre, ordinal 100): igual que la anterior pero también da el botón Guía
@@ -83,4 +91,32 @@ function pressKey(vk, n = 1) {
   return true;
 }
 
-module.exports = { available, error, foreground, pathOf, processes, pad, padsSupported, pressKey };
+// La ventana que está delante (para devolverle el foco más tarde) y devolvérselo: { h, pid }
+function foregroundWindow() { const a = load(); if (!a) return null; const h = a.fg(); if (!h) return null; const pid = [0]; a.winPid(h, pid); return { h, pid: pid[0] }; }
+// Congelar / reanudar un proceso entero (todos sus hilos). Devuelve true si Windows lo hizo
+const PROCESS_SUSPEND_RESUME = 0x0800;
+function suspendProcess(pid, on) {
+  const a = load(); if (!a || !pid) return false;
+  const h = a.open(PROCESS_SUSPEND_RESUME, 0, pid); if (!h) return false;
+  try { return (on ? a.suspend(h) : a.resume(h)) === 0; } catch { return false; } finally { a.close(h); }
+}
+// Devolver el foco a una ventana. Windows a veces no deja cambiarlo («bloqueo de primer plano»): se reintenta tras pulsar y
+// soltar Alt (lo que Windows acepta como gesto del usuario) y, si la ventana se minimizó, se restaura
+function focusWindow(w) {
+  const a = load(); if (!a || !w || !w.h) return false;
+  try {
+    if (!a.isWin(w.h)) return false;
+    if (a.isIconic(w.h)) a.showWin(w.h, 9); // SW_RESTORE
+    if (a.setFg(w.h)) { const f = a.fg(); if (f && koffiAddr(f) === koffiAddr(w.h)) return true; }
+    a.keybd(0x12, 0, 0, 0); a.keybd(0x12, 0, 2, 0); // Alt abajo / arriba
+    return !!a.setFg(w.h);
+  } catch { return false; }
+}
+const koffiAddr = (p) => { try { return require('koffi').address(p); } catch { return p; } };
+// Rectángulo de una ventana en píxeles de pantalla: { x, y, width, height } o null
+const rectBuf = Buffer.alloc(16);
+function windowRect(w) {
+  const a = load(); if (!a || !w || !w.h) return null;
+  try { if (!a.winRect(w.h, rectBuf)) return null; const l = rectBuf.readInt32LE(0), t = rectBuf.readInt32LE(4), r = rectBuf.readInt32LE(8), b = rectBuf.readInt32LE(12); return { x: l, y: t, width: r - l, height: b - t }; } catch { return null; }
+}
+module.exports = { available, error, foreground, foregroundWindow, focusWindow, windowRect, suspendProcess, pathOf, processes, pad, padsSupported, pressKey };

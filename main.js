@@ -36,7 +36,7 @@ let win;
 let cache = [];
 let quitting = false;
 // Juego que abrimos desde el lanzador y sigue en ejecución (para el overlay)
-const tracker = createTracker({ onEnd: (g) => onGameEnd(g), onSeen: (g) => { sendGameState(g.id, 'running'); try { launchPopupRunning(g.id); } catch {} gameModeOn().catch(() => {}); } });
+const tracker = createTracker({ onEnd: (g) => onGameEnd(g), onSeen: (g) => { sendGameState(g.id, 'running'); try { launchPopupRunning(g.id); } catch {} gameModeOn().catch(() => {}); try { if (overlayOn()) setTimeout(() => { try { ensureOverlay(); } catch {} }, 3000); } catch {} } }); // la ventana del overlay se crea ya: la primera apertura no tiene que crearla
 let stopping = false;
 // Hay un juego realmente en marcha (visto y con procesos vivos), no solo «a la espera» de abrirse
 const gameRunning = () => { const a = tracker.active; return !!(a && a.seen && ((a.procs && a.procs.length) || (a.pids && a.pids.size))); };
@@ -2681,7 +2681,17 @@ function ensureOverlay() {
   overlay.loadFile(path.join(__dirname, 'renderer', 'overlay.html'));
   overlay.webContents.once('did-finish-load', () => { overlayLoaded = true; });
   overlay.on('blur', () => { if (overlayMode === 'panel' && !overlayViaPad) overlay.hide(); }); // al volver al juego se oculta (si se abrió con el mando se queda: se cierra con B o con la combinación)
-  overlay.on('hide', () => { overlayViaPad = false; stopNav(); });
+  overlay.on('hide', () => {
+    overlayViaPad = false; stopNav();
+    // el juego recupera el foco al cerrar el overlay (antes había que volver a hacer clic en él); no si vas al lanzador
+    thawGame(); // si estaba congelado, sigue antes de devolverle el foco
+    const back = ovPrevFg; ovPrevFg = null;
+    if (back && overlayMode === 'panel') {
+      // se intenta enseguida y se comprueba: si otra ventana se quedó delante, se insiste un par de veces
+      const tryFocus = (n) => { try { winapi.focusWindow(back); const f = winapi.foregroundWindow(); if ((!f || f.pid !== back.pid) && n > 0) setTimeout(() => tryFocus(n - 1), 120); } catch {} };
+      setTimeout(() => tryFocus(2), 30);
+    }
+  });
   // Mientras el panel del overlay está abierto, Comptus ignora el mando y el teclado (que no se mueva nada al fondo)
   const ovState = (v) => { try { if (win && !win.isDestroyed()) win.webContents.send('overlay:state', v); } catch {} };
   overlay.on('show', () => { if (overlayMode === 'panel') ovState(true); });
@@ -2702,17 +2712,95 @@ function placeOverlay(w, h, top) {
   overlay.setBounds({ x: a.x + Math.round((a.width - w) / 2), y: top ? a.y + 24 : a.y + Math.round((a.height - h) / 2), width: w, height: h });
 }
 
+let ovPrevFg = null; // la ventana que estaba delante (el juego) al abrir el panel
+// La pantalla donde está el juego (la de su ventana); si no se sabe, la del ratón
+function gameDisplay() {
+  try {
+    const r = ovPrevFg && winapi.windowRect(ovPrevFg);
+    if (r && r.width > 0 && r.height > 0) {
+      const c = screen.screenToDipPoint ? screen.screenToDipPoint({ x: r.x + Math.round(r.width / 2), y: r.y + Math.round(r.height / 2) }) : { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      return screen.getDisplayNearestPoint({ x: Math.round(c.x), y: Math.round(c.y) });
+    }
+  } catch {}
+  return cursorDisplay();
+}
+// Congelar el juego mientras el overlay está abierto (Configuración, desactivado de serie): Windows deja que cualquier programa
+// lea el mando aunque no esté delante, y algunos juegos (p. ej. Forza Horizon 2 en un emulador) se movían a la vez que el overlay.
+// Congelado (todos sus hilos en pausa) no lee nada; al cerrar el overlay sigue donde estaba. En juegos online puede desconectar.
+// Los procesos congelados se apuntan en disco: si Comptus se cerrara de golpe, al abrirlo se reanudan (si siguen siendo el mismo programa)
+let frozen = []; // [{ pid, path }]
+function freezeGame() {
+  if (loadStore().settings.overlayFreeze !== true || frozen.length) return;
+  const a = tracker.active, pids = new Set(a ? [...(a.procs || []).map((p) => p.pid), ...(a.pids || []), ...(a.extra || [])] : []);
+  if (fgGame && Number(fgLastPid) > 0) pids.add(Number(fgLastPid));
+  if (ovPrevFg && ovPrevFg.pid && a && pids.size) pids.add(ovPrevFg.pid); // la ventana del juego que estaba delante
+  for (const pid of pids) {
+    if (!pid || pid === process.pid) continue;
+    const p = winapi.pathOf(pid) || '';
+    if (/\\(explorer|steam|steamwebhelper|epicgameslauncher|electron|comptus)\.exe$/i.test(p)) continue; // nunca Windows, las tiendas ni Comptus
+    if (winapi.suspendProcess(pid, true)) frozen.push({ pid, path: p });
+  }
+  if (frozen.length) { writeFrozen(frozen); dlog('overlay: juego congelado (' + frozen.map((f) => f.pid).join(', ') + ')'); }
+}
+function thawGame() {
+  if (!frozen.length) return;
+  for (const f of frozen) { try { winapi.suspendProcess(f.pid, false); } catch {} }
+  dlog('overlay: juego reanudado'); frozen = [];
+  writeFrozen(null);
+}
+function thawLeftovers() { // al abrir Comptus: lo que quedó congelado si se cerró de golpe
+  let left = null; try { left = JSON.parse(fs.readFileSync(frozenFile(), 'utf8')); } catch { return; }
+  if (!Array.isArray(left) || !left.length) { writeFrozen(null); return; }
+  for (const f of left) { try { if (f && f.pid && (!f.path || (winapi.pathOf(f.pid) || '') === f.path)) winapi.suspendProcess(f.pid, false); } catch {} }
+  writeFrozen(null);
+}
+// lo congelado se apunta en un archivo pequeño propio (guardar el archivo de la biblioteca entero bloqueaba Comptus ~0,5 s al
+// abrir y cerrar el overlay: el cierre tardaba y una segunda pulsación lo volvía a abrir)
+const frozenFile = () => path.join(app.getPath('userData'), 'overlay-frozen.json');
+function writeFrozen(list) { try { if (list && list.length) fs.writeFileSync(frozenFile(), JSON.stringify(list)); else fs.rmSync(frozenFile(), { force: true }); } catch {} }
 function showPanel() {
   const o = ensureOverlay();
+  if (!o.isVisible() || !ovPrevFg) {
+    // la ventana del juego, para devolverle el foco al cerrar: la que está delante o, si delante no hay nada útil (Comptus,
+    // ninguna ventana, o justo se estaba cerrando el overlay), la última ventana de juego que estuvo delante
+    try { const f = winapi.foregroundWindow(); ovPrevFg = f && f.h && f.pid && f.pid !== process.pid ? f : (lastGameWin || null); } catch { ovPrevFg = lastGameWin || null; }
+  }
   clearTimeout(toastTimer);
   overlayMode = 'panel';
   o.setIgnoreMouseEvents(false);
-  placeOverlay(440, 600, false);
+  // a pantalla completa, como el de Steam: el fondo se oscurece y el panel va en el centro. La ventana tapa todo el monitor
+  // (también la barra de tareas), así que los clics y las teclas van al overlay y no al juego; clic fuera del panel: se cierra.
+  // En la pantalla DEL JUEGO (antes, en la del ratón: con el ratón en otro monitor se abría fuera del juego)
+  // Fluidez: la ventana solo cambia de tamaño si cambia de pantalla (redimensionar una ventana transparente de 2560x1440 en cada
+  // apertura daba tirones); se muestra cuando el panel ya tiene sus datos (antes aparecían a saltos durante la animación) y lo
+  // pesado (mezclador de volumen, primera lectura de rendimiento) empieza después de la animación de entrada
+  fitOverlay(o, gameDisplay().bounds);
+  clearTimeout(ovHideT); ovHideT = null; // si se estaba cerrando, se cancela
   sendOverlay('panel');
-  mixer.warm(); // compilar el mezclador mientras el panel se abre
-  o.show();
-  o.focus();
-  startNav();
+  const tok = ++ovShowTok;
+  const reveal = () => {
+    if (tok !== ovShowTok || overlayMode !== 'panel' || o.isDestroyed()) return;
+    ovShowTok++; // una sola vez
+    o.show();
+    o.focus();
+    try { o.webContents.send('overlay:mode', 'shown'); } catch {} // ahora sí se ve: la entrada se anima desde el principio
+    try { freezeGame(); } catch {}
+    startNav();
+    setTimeout(() => { try { mixer.warm(); } catch {} }, 400); // el mezclador compila código: mejor cuando ya se ve el panel
+  };
+  ovReveal = reveal;
+  setTimeout(reveal, 250); // por si el panel no avisa
+}
+let ovShowTok = 0, ovReveal = null, ovHideT = null;
+ipcMain.on('overlay:ready', () => { if (ovReveal) { const r = ovReveal; ovReveal = null; r(); } });
+// cambia el tamaño de la ventana del overlay solo si hace falta (otra pantalla)
+function fitOverlay(o, b) { const c = o.getBounds(); if (c.x !== b.x || c.y !== b.y || c.width !== b.width || c.height !== b.height) o.setBounds(b); }
+// Cerrar el panel con una salida suave (el fondo y el panel se desvanecen) y luego ocultar la ventana. El juego sigue ya
+function hidePanel() {
+  if (!overlay || overlay.isDestroyed() || !overlay.isVisible() || overlayMode !== 'panel' || ovHideT) return;
+  try { thawGame(); } catch {}
+  try { overlay.webContents.send('overlay:mode', 'out'); } catch {}
+  ovHideT = setTimeout(() => { ovHideT = null; if (overlay && !overlay.isDestroyed()) overlay.hide(); }, 150);
 }
 
 // ---------- Overlay con el mando ----------
@@ -2864,7 +2952,7 @@ function syncXi() {
 }
 
 function toggleOverlay() {
-  if (overlay && !overlay.isDestroyed() && overlay.isVisible() && overlayMode === 'panel') overlay.hide();
+  if (overlay && !overlay.isDestroyed() && overlay.isVisible() && overlayMode === 'panel') hidePanel();
   else showPanel();
 }
 
@@ -2873,7 +2961,9 @@ function showToast(text, ms = 2300, h = 76) {
   clearTimeout(toastTimer);
   overlayMode = 'toast';
   o.setIgnoreMouseEvents(true); // el aviso no roba clics ni el foco del juego
-  placeOverlay(420, h, true);
+  // misma ventana a pantalla completa (sin cambiar de tamaño: así abrir el panel después no da tirones); el aviso va arriba (CSS)
+  let d = cursorDisplay(); try { const f = winapi.foregroundWindow(), r = f && winapi.windowRect(f); if (r && r.width > 0) { const c = screen.screenToDipPoint({ x: r.x + Math.round(r.width / 2), y: r.y + Math.round(r.height / 2) }); d = screen.getDisplayNearestPoint({ x: Math.round(c.x), y: Math.round(c.y) }); } } catch {}
+  fitOverlay(o, d.bounds);
   sendOverlay('toast', text);
   o.showInactive();
   toastTimer = setTimeout(() => { if (overlayMode === 'toast') o.hide(); }, ms);
@@ -2948,6 +3038,15 @@ function gameModeOn() {
     if (loadStore().settings.gameModePower === false || process.platform !== 'win32') return;
     const target = await gamemode.perfScheme(); const cur = await gamemode.activeScheme();
     if (!target || !cur || cur === target) return; // ya estaba en alto rendimiento: no se toca nada
+    // el plan de rendimiento usa, mientras juegas, los tiempos de apagar la pantalla y suspender de TU plan (Alto rendimiento
+    // apaga la pantalla a los 15 min y se apagaba jugando con el juego quieto); los suyos se guardan y se devuelven al terminar
+    try {
+      const mine = await gamemode.readIdle(cur), theirs = await gamemode.readIdle(target);
+      if (Object.keys(mine).length && Object.keys(theirs).length) {
+        const st = loadStore(); st.settings.gameModeIdle = { scheme: target, orig: theirs }; saveStore(st); flushStore(true); // antes de tocar nada, por si Comptus se cierra
+        await gamemode.writeIdle(target, mine);
+      }
+    } catch { /* sin igualar: solo cambia el plan */ }
     if (await gamemode.setScheme(target)) {
       const store = loadStore(); store.settings.gameModePrev = cur; saveStore(store); flushStore(true); // se guarda ya, por si Comptus se cierra a mitad de partida
       dlog('modo juego: plan de energía → alto rendimiento');
@@ -2956,10 +3055,11 @@ function gameModeOn() {
 }
 function gameModeOff() {
   return gmQueue(async () => {
-    const prev = loadStore().settings.gameModePrev; if (!prev) return;
-    await gamemode.setScheme(prev);
-    const store = loadStore(); delete store.settings.gameModePrev; saveStore(store);
-    dlog('modo juego: plan de energía devuelto');
+    const { gameModePrev: prev, gameModeIdle: idle } = loadStore().settings;
+    if (prev) { await gamemode.setScheme(prev); dlog('modo juego: plan de energía devuelto'); }
+    // el plan de rendimiento recupera sus propios tiempos de inactividad
+    if (idle && idle.scheme && idle.orig) { try { await gamemode.writeIdle(idle.scheme, idle.orig); } catch { /* se reintenta en el próximo arranque */ } }
+    const store = loadStore(); delete store.settings.gameModePrev; delete store.settings.gameModeIdle; saveStore(store);
   });
 }
 ipcMain.handle('gamemode:get', async () => ({ power: loadStore().settings.gameModePower !== false, available: !!(await gamemode.perfScheme()) }));
@@ -3145,6 +3245,7 @@ let fgProc = null, fgGame = false, fgBuf = '', fgLast = null, fgLastPid = 0;
 const fgLog = [], hkState = {};
 const dlog = (s) => { fgLog.push(new Date().toLocaleTimeString('es') + '  ' + s); if (fgLog.length > 40) fgLog.shift(); };
 const overlayAny = () => !!loadStore().settings.overlayAny;
+let lastGameWin = null; // la última ventana de un juego que estuvo delante: si al abrir el overlay no se sabe cuál es, se usa esta
 function fgChanged(p, pid) {
   fgLast = p; fgLastPid = pid;
   const self = p && path.win32.normalize(p).toLowerCase() === path.win32.normalize(process.execPath).toLowerCase();
@@ -3162,6 +3263,7 @@ function fgChanged(p, pid) {
   if (!on && !self && p && overlayAny() && !/\\(explorer|searchhost|shellexperiencehost|startmenuexperiencehost|applicationframehost)\.exe$/i.test(p)) { on = true; why = 'modo «cualquier programa»'; }
   dlog('ventana activa: ' + (p || '(desconocida)') + ' → ' + (self ? 'Comptus' : why) + (on !== fgGame ? (on ? ' · atajos ACTIVADOS' : ' · atajos soltados') : ''));
   if (on) lastGameFg = Date.now();
+  if (on && !self && pid) { try { const f = winapi.foregroundWindow(); if (f && f.pid === pid) lastGameWin = f; } catch {} }
   if (on !== fgGame) { fgGame = on; if (!on) lastGameFg = Date.now(); registerHotkeys(); }
 }
 let fgTimer = null;
@@ -3370,6 +3472,7 @@ ipcMain.handle('overlay:volume', (_e, dir) => new Promise((resolve) => {
 }));
 ipcMain.handle('overlay:shot', () => takeScreenshot());
 ipcMain.handle('overlay:exit', async () => {
+  thawGame(); // congelado no se cierra bien: primero sigue
   const res = await stopActiveGame();
   if (res.ok) { // si falla, el overlay sigue abierto para mostrar el motivo
     if (overlay && !overlay.isDestroyed()) overlay.hide();
@@ -3378,12 +3481,14 @@ ipcMain.handle('overlay:exit', async () => {
   return res;
 });
 ipcMain.handle('overlay:showLauncher', () => {
+  ovPrevFg = null; // vas al lanzador: el foco no vuelve al juego
   if (overlay && !overlay.isDestroyed()) overlay.hide();
   if (win && !win.isDestroyed()) { win.show(); if (win.isMinimized()) win.restore(); win.focus(); }
   return true;
 });
 ipcMain.on('overlay:resize', (_e, h) => {
   if (!overlay || overlay.isDestroyed() || overlayMode !== 'panel') return;
+  if (overlay.getBounds().width > 700) return; // a pantalla completa el panel se centra solo (CSS)
   const a = cursorDisplay().workArea, b = overlay.getBounds();
   const nh = Math.max(300, Math.min(Math.round(Number(h) || 0), a.height - 20));
   if (!nh || Math.abs(nh - b.height) < 2) return;
@@ -3398,7 +3503,7 @@ ipcMain.handle('overlay:perf', () => {
   if (fgGame && Number(fgLastPid) > 0) pids.push(Number(fgLastPid));
   try { return perf.sample(pids); } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
 });
-ipcMain.handle('overlay:hide', () => { if (overlay && !overlay.isDestroyed()) overlay.hide(); return true; });
+ipcMain.handle('overlay:hide', () => { if (overlay && !overlay.isDestroyed()) { if (overlayMode === 'panel') hidePanel(); else overlay.hide(); } return true; });
 
 ipcMain.handle('shots:list', (_e, id) => shots.list(app.getPath('userData'), id));
 ipcMain.handle('shots:recent', (_e, n) => shots.recent(app.getPath('userData'), Number(n) || 12));
@@ -3566,7 +3671,7 @@ if (!gotLock) app.quit();
 else if (app.on) {
   app.on('second-instance', (_e, argv) => { const id = playArg(argv); if (id) launchFromShortcut(id); else showMain(); }); // acceso directo de un juego: solo se abre el juego
 }
-app.on('before-quit', () => { quitting = true; try { runSync('al salir'); } catch {} try { mixer.stop(); } catch {} try { nowPlaying.stop(); } catch {} stopPadWatch(); stopFgWatch(); stopLibraryWatch(); try { if (tray) { tray.destroy(); tray = null; } } catch {} flushStore(true); });
+app.on('before-quit', () => { try { thawGame(); } catch {} quitting = true; try { runSync('al salir'); } catch {} try { mixer.stop(); } catch {} try { nowPlaying.stop(); } catch {} stopPadWatch(); stopFgWatch(); stopLibraryWatch(); try { if (tray) { tray.destroy(); tray = null; } } catch {} flushStore(true); });
 app.on('will-quit', () => { flushStore(true); if (globalShortcut) globalShortcut.unregisterAll(); });
 
 // Los tráilers de la tienda se reproducen desde la CDN de Steam: se permite leerlos desde la ventana de la app
@@ -3582,7 +3687,7 @@ function allowSteamVideo() {
 app.whenReady().then(() => { if (!gotLock) return; if (!process.argv.includes('--oculto') && !playArg(process.argv) && sysSettings().splash !== false) openSplash(); /* lo primero: que se vea cuanto antes */
   // El resto del arranque (copias, bandeja, ventana principal…) bloquea el hilo principal: se hace cuando la pantalla de inicio ya se ve (o a los 700 ms como máximo)
   let started = false;
-  const rest = () => { if (started) return; started = true; adoptInstallerMediaDir(); applyMediaRoot(); migrateAchIcons(); if (loadStore().settings.gameModePrev) gameModeOff().catch(() => {}); try { backup.autoBackup(app.getPath('userData')); } catch { /* sin copia automática */ } try { app.setAppUserModelId('com.mateo.gamelauncher'); } catch {} registerToastIdentity(); allowSteamVideo(); createTray(); try { runSync('inicio'); } catch {} createWindow(); if (storeRecovered) setTimeout(() => sendNotice('backup', { title: 'Datos recuperados', body: `Tu archivo de datos estaba dañado (posible apagón a mitad de guardar). Se recuperó la copia «${path.basename(storeRecovered)}».` }), 6000); registerHotkeys(); startFgWatch(); syncPadWatch(); startLibraryWatch(); if (sysSettings().startWithWindows) applyLoginItem(); else cleanLegacyLogin(); { const id = playArg(process.argv); if (id) setTimeout(() => launchFromShortcut(id), 300); }
+  const rest = () => { if (started) return; started = true; adoptInstallerMediaDir(); applyMediaRoot(); migrateAchIcons(); if (loadStore().settings.gameModePrev || loadStore().settings.gameModeIdle) gameModeOff().catch(() => {}); try { thawLeftovers(); } catch {} try { backup.autoBackup(app.getPath('userData')); } catch { /* sin copia automática */ } try { app.setAppUserModelId('com.mateo.gamelauncher'); } catch {} registerToastIdentity(); allowSteamVideo(); createTray(); try { runSync('inicio'); } catch {} createWindow(); if (storeRecovered) setTimeout(() => sendNotice('backup', { title: 'Datos recuperados', body: `Tu archivo de datos estaba dañado (posible apagón a mitad de guardar). Se recuperó la copia «${path.basename(storeRecovered)}».` }), 6000); registerHotkeys(); startFgWatch(); syncPadWatch(); startLibraryWatch(); if (sysSettings().startWithWindows) applyLoginItem(); else cleanLegacyLogin(); { const id = playArg(process.argv); if (id) setTimeout(() => launchFromShortcut(id), 300); }
   updater.start(); setTimeout(async () => { await autoSyncOwned().catch(() => {}); syncStorePlaytime(); backgroundInfo().catch(() => {}); setTimeout(() => startDiskScan(false).catch(() => {}), 15000); startFreeNotify(); backgroundSgdb(); }, 4000); };
   if (splash) { afterSplash = rest; setTimeout(() => { afterSplash = null; rest(); }, 700); } else rest(); });
 app.on('window-all-closed', () => app.quit());

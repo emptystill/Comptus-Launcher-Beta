@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('overlay', {
   onMedia: (cb) => ipcRenderer.on('media:state', (_e, s) => cb(s)),
   resize: (h) => ipcRenderer.send('overlay:resize', h),
   hide: () => ipcRenderer.invoke('overlay:hide'),
+  ready: () => ipcRenderer.send('overlay:ready'),
   onNav: (cb) => ipcRenderer.on('overlay:nav', (_e, d) => cb(d)),
   onMode: (cb) => ipcRenderer.on('overlay:mode', (_e, mode, payload) => cb(mode, payload)),
 });

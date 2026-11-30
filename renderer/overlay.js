@@ -73,6 +73,7 @@ function drawMix(items) {
   box.classList.toggle('hidden', !list.length);
 }
 function fit() {
+  if (document.body.classList.contains('full')) return; // a pantalla completa no hace falta ajustar la ventana
   try { const p = $('#panel'); if (!p.classList.contains('hidden')) window.overlay.resize(p.offsetHeight + 24); } catch {}
 }
 async function loadMixer() {
@@ -131,20 +132,24 @@ try { window.overlay.onMedia(drawMusic); } catch {}
 for (const [id, c] of [['#mPrev', 'prev'], ['#mPlay', 'toggle'], ['#mNext', 'next']]) $(id).onclick = () => { try { window.overlay.mediaCmd(c); } catch {} };
 
 async function showPanel() {
+  document.body.classList.remove('full-out', 'full-in');
+  document.body.classList.add('full', 'pre'); // fondo oscuro a pantalla completa con el panel en el centro; «pre»: aún invisible
+  clearTimeout(preT); preT = setTimeout(panelShown, 400); // por si no llega el aviso de que ya se ve
   $('#toast').classList.add('hidden');
   $('#panel').classList.remove('hidden');
-  const st = await window.overlay.getState();
-  sess = st.sessionStart || null; totalMin = st.playTime || 0;
-  draw(st);
+  try { const st = await window.overlay.getState(); sess = st.sessionStart || null; totalMin = st.playTime || 0; draw(st); } catch {}
   startTick();
-  startPerf();
-  fit();
-  try { window.overlay.mediaGet().then(drawMusic).catch(() => {}); } catch {}
-  loadMixer();
+  // ya tiene sus datos: que se muestre la ventana; la entrada empieza cuando ya se ve (panelShown), no antes: si empezaba con
+  // la ventana aún oculta, al aparecer iba por la mitad y daba un salto
+  requestAnimationFrame(() => { try { window.overlay.ready(); } catch {} });
+  // lo que puede tardar, cuando ya terminó la entrada
+  setTimeout(() => { if (document.body.classList.contains('full')) startPerf(); }, 260);
+  setTimeout(() => { if (!document.body.classList.contains('full')) return; try { window.overlay.mediaGet().then(drawMusic).catch(() => {}); } catch {} loadMixer(); }, 320);
 }
 
 function showToast(text) {
   clearInterval(tickT); stopPerf();
+  document.body.classList.remove('full', 'full-in', 'full-out', 'pre'); clearTimeout(preT);
   $('#panel').classList.add('hidden');
   const t = $('#toast'); t.replaceChildren();
   const parts = String(text).split('\n');
@@ -152,7 +157,10 @@ function showToast(text) {
   $('#toast').classList.remove('hidden');
 }
 
-window.overlay.onMode((mode, payload) => (mode === 'toast' ? showToast(payload) : showPanel()));
+window.overlay.onMode((mode, payload) => (mode === 'toast' ? showToast(payload) : mode === 'out' ? panelOut() : mode === 'shown' ? panelShown() : showPanel()));
+let preT = null;
+function panelShown() { clearTimeout(preT); if (!document.body.classList.contains('pre')) return; document.body.classList.remove('pre'); void document.body.offsetWidth; document.body.classList.add('full-in'); }
+function panelOut() { stopPerf(); document.body.classList.remove('full-in'); document.body.classList.add('full-out'); } // salida suave (main oculta la ventana al terminar)
 
 $('#bShot').onclick = () => window.overlay.shot();
 $('#bLauncher').onclick = () => window.overlay.showLauncher();
@@ -175,6 +183,8 @@ $('#bExit').onclick = async () => {
   if (!res.ok) $('#msg').textContent = res.error || 'No se pudo cerrar el juego.';
 };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.overlay.hide(); });
+// clic en el fondo oscuro (fuera del panel): se cierra, como en Steam
+document.addEventListener('mousedown', (e) => { if (document.body.classList.contains('full') && e.target === document.body) window.overlay.hide(); });
 
 // Mando: el overlay recibe arriba / abajo / A / B desde Comptus (que lee el mando aunque el juego tenga el foco)
 (function () {
@@ -192,7 +202,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.ove
     else if (d === 'a') { const st = l[idx] && mixRows.find((m) => m.row === l[idx]); if (st) st.toggle(); else if (l[idx]) l[idx].click(); }
     else if (d === 'b') window.overlay.hide();
   });
-  window.overlay.onMode((mode) => { if (mode !== 'toast') { idx = 0; setTimeout(mark, 60); } });
+  window.overlay.onMode((mode) => { if (mode === 'panel') { idx = 0; setTimeout(mark, 60); } });
   window.addEventListener('mixready', () => { idx = 0; mark(); });
   setTimeout(mark, 100);
 })();

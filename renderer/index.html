@@ -218,7 +218,8 @@
       <label>Oscurecer<input type="range" id="bgDim" min="0" max="90" step="5" /></label>
       <label>Desenfoque<input type="range" id="bgBlur" min="0" max="20" step="1" /></label>
       <label>Transparencia de los recuadros <span id="boxTranspVal" class="hint"></span><input type="range" id="boxTransp" min="0" max="70" step="5" /></label>
-      <div class="hk-row"><span>Movimiento lento de las imágenes de fondo y del banner de cada juego (no afecta a los vídeos)</span><select id="bgMotion"><option value="soft">Sutil</option><option value="strong">Más notable</option><option value="off">Sin movimiento</option></select></div>
+      <div class="hk-row"><span>Degradados de color en la barra lateral y el menú superior (con los colores de tu tema)</span><select id="uiGrad"><option value="soft">Sutil</option><option value="mid">Intermedio</option><option value="strong">Más notable</option><option value="off">Sin degradado</option></select></div>
+      <div class="hk-row"><span>Movimiento lento de las imágenes de fondo y del banner de cada juego (no afecta a los vídeos)</span><select id="bgMotion"><option value="soft">Sutil</option><option value="mid">Intermedio</option><option value="strong">Más notable</option><option value="off">Sin movimiento</option></select></div>
       <label class="lib"><input type="checkbox" id="autoBgColors" /><span>Al elegir un fondo nuevo, adaptar los colores del tema a él (después puedes guardarlo en «Mis temas»)</span></label>
       <div class="section-label">Colecciones y fichas</div>
       <label class="lib"><input type="checkbox" id="autoCollBg" /><span>Colecciones sin fondo propio: usar el banner de su juego más jugado</span></label>
@@ -253,10 +254,15 @@
           <option value="all">Moverse todas siempre (puede ir lento)</option>
         </select>
       </label>
+      <label class="lib"><input type="checkbox" id="sideDock" checked /><span>Barra lateral compacta: los iconos se agrandan al pasar el ratón (como el Dock de Mac)</span></label>
       <label class="lib"><input type="checkbox" id="sizeAnim" checked /><span>Animar el cambio de tamaño de las portadas al pasar la ventana a otra pantalla</span></label>
       </section>
       <section class="settings-page hidden" data-page="fx">
       <h3 class="page-h">Letra, sonido y animación</h3>
+      <div class="section-label">Perfil de efectos</div>
+      <div class="hk-row"><span>Ajusta de una vez todos los efectos visuales según la potencia de tu equipo. Después puedes cambiar cualquiera a mano (el perfil pasa a «Personalizado»)</span><select id="fxProfile"><option value="custom">Personalizado</option><option value="low">Bajo: lo mínimo</option><option value="mid">Medio</option><option value="high">Alto</option><option value="max">Máximo: todo</option><option value="mine" id="fxMineOpt" hidden>Mi perfil</option></select></div>
+      <p class="hint" id="fxProfileHint"></p>
+      <div class="row"><button type="button" id="fxSave"><i data-ic="check"></i> Guardar mis ajustes como «Mi perfil»</button></div>
       <div class="section-label">Tipografía</div>
       <div class="hk-row"><span>Letra de la interfaz (se guarda también con «Mis temas»)</span><select id="uiFont"></select></div>
       <div id="fontPreview" class="font-preview"><b>Biblioteca · Elden Ring</b> <span>68 h jugadas · Última partida: ayer · ÁÉÍÓÚ ñ ¿¡ 0123456789</span></div>
@@ -322,6 +328,7 @@
       <div class="hk-row"><span>Tomar captura de pantalla</span><input id="hkShot" readonly /></div>
       <div class="hk-row"><span>Calidad de las capturas (a la resolución de tu monitor)</span><select id="shotFormat"><option value="png">Máxima · PNG sin pérdida (5-10 MB)</option><option value="jpg">Alta · JPEG al 95 % (1-2 MB)</option></select></div>
       <label class="lib"><input type="checkbox" id="shotSound" checked /><span>Sonido de cámara al tomar una captura (usa el volumen de los efectos de sonido)</span></label>
+      <label class="lib"><input type="checkbox" id="ovFreeze" /><span>Congelar el juego mientras el overlay está abierto (para que el mando no lo mueva a la vez; sigue al cerrarlo). Solo para juegos sin conexión: en los online te puede desconectar</span></label>
       <label class="lib"><input type="checkbox" id="ovPerf" /><span>Mostrar el rendimiento en el overlay (CPU, GPU con su temperatura, RAM, VRAM y lo que gasta el juego)</span></label>
       <label class="lib"><input type="checkbox" id="ovAny" /><span>Atajos con cualquier programa en primer plano (si Comptus no reconoce tu juego). Mientras esté activado, esas teclas no sirven en otros programas</span></label>
       <div class="hk-row"><span>Si algo no funciona</span><button type="button" id="ovDiag">Ver diagnóstico</button></div>

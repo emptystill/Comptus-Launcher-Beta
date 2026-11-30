@@ -73,3 +73,23 @@ button.ghost { background: none; text-align: center; color: #9aa1b2; }
 .pf-bar b.hot { background: #ff5d5d; }
 .pf-game { font-size: 12px; color: #c9cedb; padding: 0 2px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pf-game::before { content: "🎮 "; }
+
+/* Próxima versión: overlay a pantalla completa, como el de Steam. La ventana cubre el monitor: fondo oscurecido (con un leve
+   tinte del color del tema arriba) y el panel en el centro. Así el ratón y el teclado van al overlay y no al juego */
+body.full { display: flex; align-items: center; justify-content: center; background: rgba(4, 5, 9, .7);
+  background-image: radial-gradient(80% 60% at 50% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 70%); }
+body.full .panel { width: 424px; max-height: calc(100vh - 48px); overflow-y: auto; scrollbar-width: thin; margin: 0; }
+/* entrada corta y sin rebote (el rebote agrandaba el panel de más y se notaba como un salto); empieza cuando la ventana ya se ve */
+body.full.pre { background-color: transparent; background-image: none; }
+body.full.pre .panel { opacity: 0; }
+body.full-in { animation: ovFade .12s ease-out both; }
+body.full-in .panel { animation: ovPop .16s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes ovFade { from { background-color: rgba(4, 5, 9, 0); } }
+@keyframes ovPop { from { opacity: 0; transform: translateY(4px) scale(.985); } }
+body.full-out { animation: ovFadeOut .15s ease-in both; }
+body.full-out .panel { animation: ovPopOut .15s ease-in both; }
+@keyframes ovFadeOut { to { background-color: rgba(4, 5, 9, 0); background-image: none; } }
+@keyframes ovPopOut { to { opacity: 0; transform: translateY(6px) scale(.98); } }
+@media (prefers-reduced-motion: reduce) { body.full-in, body.full-in .panel, body.full-out, body.full-out .panel { animation: none; } }
+/* los avisos van en la misma ventana a pantalla completa: arriba y centrados (antes la ventana era del tamaño del aviso) */
+body:not(.full) .toast { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); width: 420px; margin: 0; }
