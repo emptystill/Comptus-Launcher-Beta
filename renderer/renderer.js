@@ -189,7 +189,8 @@ document.addEventListener('visibilitychange', refreshAnim);
 // Las animaciones CSS y las portadas animadas se congelan cuando Comptus no se ve (minimizada, en la bandeja o tapada del todo)
 // o mientras hay un juego abierto (para no quitarle gráfica). Sin el foco pero a la vista (p. ej. en otro monitor) siguen.
 function appIdle() { return document.hidden || !!(runState && runState.state === 'running'); }
-function syncIdle() { document.documentElement.classList.toggle('app-idle', appIdle()); if (animMode !== 'all') refreshAnim(); }
+let bgMotionGame = false; // Configuración: el movimiento lento de fondos y banners sigue mientras juegas
+function syncIdle() { document.documentElement.classList.toggle('app-idle', appIdle()); document.documentElement.classList.toggle('kb-game', bgMotionGame && !document.hidden); if (animMode !== 'all') refreshAnim(); }
 addEventListener('focus', syncIdle); addEventListener('blur', syncIdle); document.addEventListener('visibilitychange', syncIdle);
 // ---------- Vista previa en movimiento y portadas con relieve ----------
 // Vista previa: al quedarte un momento sobre un juego se reproduce su clip corto de Steam («microtrailer», 6 s, sin sonido)
@@ -3153,6 +3154,10 @@ function renderDetail() {
   if (active && active.id === 'detailNotes' && box.dataset.gid === g.id) return;
   if (trailerCache && trailerCache.gameId === g.id) trailerCache.wasPaused = trailerCache.video.paused;
   else destroyTrailer();
+  // al redibujar la ficha del MISMO juego (p. ej. al cerrar el juego se actualiza el tiempo jugado), el movimiento lento del banner
+  // sigue por donde iba; antes volvía a empezar y el banner daba un salto
+  let kbPrev = null;
+  if (box.dataset.gid === g.id) { try { const a = box.querySelector('.hero-art > i'); const an = a && a.getAnimations()[0]; kbPrev = an ? an.currentTime : null; } catch { kbPrev = null; } }
   box.dataset.gid = g.id;
   applyPageStyle(box, g, paletteCache.get(paletteKey(g)));
   ensurePalette(g);
@@ -3438,6 +3443,7 @@ function renderDetail() {
 
   body.append(mainCol, sideCol);
   box.replaceChildren(hero, bar, body);
+  if (kbPrev != null) { try { const an = box.querySelector('.hero-art > i').getAnimations()[0]; if (an) an.currentTime = kbPrev; } catch {} }
 }
 
 // ---------- Mis capturas ----------
@@ -4090,6 +4096,7 @@ async function adaptThemeToBackground(quiet) {
   return true;
 }
 $('#uiGrad').onchange = (e) => { uiGrad = ['soft', 'mid', 'strong', 'off'].includes(e.target.value) ? e.target.value : 'mid'; applyUiGrad(); window.api.setSettings({ uiGrad }); };
+$('#bgMotionGame').onchange = (e) => { bgMotionGame = e.target.checked; window.api.setSettings({ bgMotionGame }); syncIdle(); };
 $('#bgMotion').onchange = (e) => { bgMotion = ['soft', 'mid', 'strong', 'off'].includes(e.target.value) ? e.target.value : 'mid'; applyBgMotion(); window.api.setSettings({ bgMotion }); };
 $('#gameBg').onchange = (e) => { gameBg = e.target.checked; window.api.setSettings({ gameBg }); const g = state.games.find((x) => x.id === state.detailId); if (g) applyGameBg($('#detail'), g); };
 // Diagnóstico del fondo de colecciones: qué ve Comptus ahora mismo (para ajustar si no se aplica)
@@ -4274,18 +4281,18 @@ function saveTheme() {
 // movimiento de fondos, degradados, vídeo de fondo, tráiler automático). Cada ajuste se cambia con su propio control (como si lo
 // tocaras tú: se guarda y se aplica igual) y se pueden seguir cambiando a mano. No se guarda «el perfil»: el selector muestra el
 // que coincide con lo que tienes, o «Personalizado» si cambiaste alguno
-const FX_KEYS = ['transitions', 'cardTilt', 'cardPreview', 'sideDock', 'sizeAnim', 'autoTrailer', 'vidNoBlur', 'vidPauseBlur', 'bgMotion', 'uiGrad', 'animMode']; // animMode al final: recarga la biblioteca
+const FX_KEYS = ['transitions', 'cardTilt', 'cardPreview', 'sideDock', 'sizeAnim', 'autoTrailer', 'vidNoBlur', 'vidPauseBlur', 'bgMotion', 'bgMotionGame', 'uiGrad', 'animMode']; // animMode al final: recarga la biblioteca
 const FX_PROFILES = {
-  low:  { transitions: false, cardTilt: false, cardPreview: false, sideDock: false, sizeAnim: false, autoTrailer: false, vidNoBlur: true,  vidPauseBlur: true,  bgMotion: 'off',    uiGrad: 'off',    animMode: 'hover' },
-  mid:  { transitions: true,  cardTilt: false, cardPreview: false, sideDock: true,  sizeAnim: true,  autoTrailer: true,  vidNoBlur: true,  vidPauseBlur: true,  bgMotion: 'soft',   uiGrad: 'soft',   animMode: 'hover' },
-  high: { transitions: true,  cardTilt: true,  cardPreview: true,  sideDock: true,  sizeAnim: true,  autoTrailer: true,  vidNoBlur: false, vidPauseBlur: true,  bgMotion: 'mid',    uiGrad: 'mid',    animMode: 'few' },
-  max:  { transitions: true,  cardTilt: true,  cardPreview: true,  sideDock: true,  sizeAnim: true,  autoTrailer: true,  vidNoBlur: false, vidPauseBlur: false, bgMotion: 'strong', uiGrad: 'strong', animMode: 'all' },
+  low:  { transitions: false, cardTilt: false, cardPreview: false, sideDock: false, sizeAnim: false, autoTrailer: false, vidNoBlur: true,  vidPauseBlur: true,  bgMotion: 'off',    bgMotionGame: false, uiGrad: 'off',    animMode: 'hover' },
+  mid:  { transitions: true,  cardTilt: false, cardPreview: false, sideDock: true,  sizeAnim: true,  autoTrailer: true,  vidNoBlur: true,  vidPauseBlur: true,  bgMotion: 'soft',   bgMotionGame: false, uiGrad: 'soft',   animMode: 'hover' },
+  high: { transitions: true,  cardTilt: true,  cardPreview: true,  sideDock: true,  sizeAnim: true,  autoTrailer: true,  vidNoBlur: false, vidPauseBlur: true,  bgMotion: 'mid',    bgMotionGame: false, uiGrad: 'mid',    animMode: 'few' },
+  max:  { transitions: true,  cardTilt: true,  cardPreview: true,  sideDock: true,  sizeAnim: true,  autoTrailer: true,  vidNoBlur: false, vidPauseBlur: false, bgMotion: 'strong', bgMotionGame: true,  uiGrad: 'strong', animMode: 'all' },
 };
 const FX_HINTS = {
   low: 'Sin transiciones, relieve, vista previa, lupa ni movimiento de fondos; sin degradados ni tráiler automático; portadas animadas solo al pasar el ratón y el vídeo de fondo sin desenfoque. Para equipos modestos o portátiles.',
   mid: 'Transiciones, lupa, movimiento y degradados suaves y tráiler automático; sin relieve ni vista previa; el vídeo de fondo sin desenfoque.',
   high: 'Casi todo: relieve, vista previa, movimiento y degradados intermedios, unas pocas portadas animadas a la vez y el vídeo de fondo con desenfoque.',
-  max: 'Todos los efectos al máximo: movimiento y degradados más notables, todas las portadas animadas siempre y el vídeo de fondo sin pausa al cambiar de ventana. Puede ir lento en equipos modestos.',
+  max: 'Todos los efectos al máximo: movimiento y degradados más notables (el movimiento sigue también mientras juegas), todas las portadas animadas siempre y el vídeo de fondo sin pausa al cambiar de ventana. Puede ir lento en equipos modestos.',
   custom: 'Has cambiado algún efecto a mano. Elige un perfil para volver a ponerlos todos de una vez, o guarda tus ajustes como «Mi perfil».',
   mine: 'Tus propios ajustes, guardados con «Guardar mis ajustes como Mi perfil». Puedes probar otro perfil y volver a este cuando quieras.',
 };
@@ -4294,7 +4301,7 @@ let fxMine = null, lastSettingsForFx = null;
 // solo se aceptan las claves y los tipos esperados (lo guardado puede venir de otra versión o de otro PC)
 function fxMineFrom(st) {
   const m = st && st.fxMine; if (!m || typeof m !== 'object') return null;
-  const out = {}; for (const k of FX_KEYS) { const ref = FX_PROFILES.max[k]; if (typeof m[k] !== typeof ref) return null; out[k] = m[k]; }
+  const out = {}; for (const k of FX_KEYS) { const ref = FX_PROFILES.max[k]; const v = m[k] === undefined && k === 'bgMotionGame' ? false : m[k]; if (typeof v !== typeof ref) return null; out[k] = v; }
   return out;
 }
 const fxProfile = (n) => (n === 'mine' ? fxMine : FX_PROFILES[n]);
@@ -5606,6 +5613,7 @@ window.api.gameState().then(applyRunState).catch(() => {});
   uiGrad = s && ['soft', 'mid', 'strong', 'off'].includes(s.uiGrad) ? s.uiGrad : 'mid'; $('#uiGrad').value = uiGrad; applyUiGrad();
   bgMotion = s && ['soft', 'mid', 'strong', 'off'].includes(s.bgMotion) ? s.bgMotion : 'mid'; $('#bgMotion').value = bgMotion; applyBgMotion();
   autoCollBg = !!(s && s.autoCollBg);
+  bgMotionGame = !!(s && s.bgMotionGame === true); $('#bgMotionGame').checked = bgMotionGame; syncIdle();
   vidPauseBlur = !(s && s.vidPauseBlur === false); vidPauseBattery = !(s && s.vidPauseBattery === false); vidNoBlur = !!(s && s.vidNoBlur);
   boxTransp = Math.max(0, Math.min(70, parseInt(s && s.boxTransp, 10) || 0)); applyBoxTransp();
   couchStart = !!(s && s.couchStart);

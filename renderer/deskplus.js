@@ -71,6 +71,27 @@
     const im = pill.querySelector('.np-i'), u = rg.coverSm || rg.cover || rg.coverFallback; if (im.dataset.u !== String(u)) { im.dataset.u = String(u); im.style.background = u ? `url("${imgUrl(u)}") center / cover` : colorFor(rg.name); }
     const x = pill.querySelector('.np-x'); x.disabled = !!rs && rs.state === 'stopping'; x.classList.toggle('arm', armed); x.textContent = armed ? '¿Cerrar?' : ''; if (!armed) x.append(iconEl('x'));
     pill.dataset.id = rg.id;
+    if (tipSrc === pill) paintTip();
+  }
+  // aviso flotante de la barra compacta (fuera de la barra: ahí todo se recorta). Sirve para «Jugando ahora» y para lo que suena
+  let tip = null, tipSrc = null;
+  function paintTip() {
+    if (!tip || !tipSrc || tipSrc.classList.contains('hidden') || !tipSrc.closest('.sidebar.mini')) return hideTip();
+    const [n, s] = tipSrc === pill ? ['.np-n', '.np-s'] : ['.mp-n', '.mp-s'];
+    tip.querySelector('.npt-n').textContent = tipSrc.querySelector(n).textContent;
+    const sub = tipSrc.querySelector(s).textContent; tip.querySelector('.npt-s').textContent = sub; tip.querySelector('.npt-s').hidden = !sub;
+    const r = tipSrc.getBoundingClientRect(); tip.style.left = Math.round(r.right + 10) + 'px'; tip.style.top = Math.round(r.top + r.height / 2) + 'px';
+  }
+  function showTip(src) {
+    tipSrc = src;
+    if (!tip) { tip = el('div', 'np-tip'); tip.append(el('div', 'npt-n'), el('div', 'npt-s')); document.body.append(tip); }
+    paintTip();
+    clearInterval(showTip.t); if (src === pill) showTip.t = setInterval(paintPill, 15000); // el tiempo se actualiza mientras lo miras
+  }
+  function hideTip() { clearInterval(showTip.t); tipSrc = null; if (tip) { tip.remove(); tip = null; } }
+  function addTip(src) {
+    src.addEventListener('mouseenter', () => { if (src.closest('.sidebar.mini')) showTip(src); });
+    src.addEventListener('mouseleave', () => { if (tipSrc === src) hideTip(); });
   }
   function onRun() { paintPill(); }
   setInterval(paintPill, 30000);
@@ -91,6 +112,8 @@
     };
     const cfg = $('#openTheme'); if (cfg) cfg.before(pill); else tb.prepend(pill); // en la barra lateral, justo encima de «Configuración»
     mountMusic(pill);
+    // barra compacta: al pasar el ratón, un aviso flotante con el juego y el tiempo que llevas (sin tener que desplegarla)
+    addTip(pill);
     // Campana de avisos y menú de energía (antes del botón de modo consola)
     bell = el('button', 'icon-btn'); bell.id = 'bellBtn'; bell.type = 'button'; bell.title = 'Avisos'; bell.append(iconEl('bell'));
     badge = el('span', 'fbadge hidden'); bell.append(badge); bell.onclick = bellMenu;
@@ -107,11 +130,41 @@
   function paintMusic(s) {
     if (!mp) return;
     mp.classList.toggle('hidden', !(s && s.has));
-    if (!s || !s.has) return;
+    if (!s || !s.has) { if (tipSrc === mp) hideTip(); return; }
     mp.querySelector('.mp-n').textContent = s.title || 'Sin título';
     mp.querySelector('.mp-s').textContent = [s.artist, s.app].filter(Boolean).join(' · ');
-    const im = mp.querySelector('.mp-i'), t = s.thumb ? `url("${s.thumb}")` : ''; if (im.dataset.t !== t) { im.dataset.t = t; im.style.backgroundImage = t; }
+    const im = mp.querySelector('.mp-i'), t = s.thumb || ''; if (im.dataset.t !== t) { im.dataset.t = t; fitThumb(im, t); }
+    if (tipSrc === mp) paintTip(); // cambió la canción con el aviso a la vista
     const pb = mp.querySelector('.mp-play'); const want = s.playing ? 'pause' : 'play'; if (pb.dataset.k !== want) { pb.dataset.k = want; pb.replaceChildren(iconEl(want)); }
+  }
+  // Miniatura de lo que suena: se recortan las franjas negras (las de vídeo suelen ser 4:3 con el vídeo 16:9 dentro, o llevar
+  // bordes) y el recuadro toma su forma: cuadrado (portada de un disco) o apaisado (vídeo). Antes salía en un cuadrado con las
+  // franjas y el vídeo recortado por los lados
+  function fitThumb(box, src) {
+    box.classList.remove('wide');
+    if (!src) { box.style.backgroundImage = ''; return; }
+    const img = new Image();
+    img.onload = () => {
+      if (box.dataset.t !== src) return; // ya cambió la canción
+      try {
+        const W = img.naturalWidth, H = img.naturalHeight, c = document.createElement('canvas'); c.width = W; c.height = H;
+        const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0);
+        const d = x.getImageData(0, 0, W, H).data;
+        const dark = (i) => d[i] < 22 && d[i + 1] < 22 && d[i + 2] < 22;
+        const rowDark = (y) => { let n = 0; for (let i = 0; i < W; i += 4) n += dark((y * W + i) * 4) ? 1 : 0; return n >= Math.ceil(W / 4) * 0.96; };
+        const colDark = (xx) => { let n = 0; for (let j = 0; j < H; j += 4) n += dark((j * W + xx) * 4) ? 1 : 0; return n >= Math.ceil(H / 4) * 0.96; };
+        let t = 0, b = H - 1, l = 0, r = W - 1;
+        while (t < H / 3 && rowDark(t)) t++; while (b > H * 2 / 3 && rowDark(b)) b--;
+        while (l < W / 3 && colDark(l)) l++; while (r > W * 2 / 3 && colDark(r)) r--;
+        const cw = r - l + 1, ch = b - t + 1;
+        let url = src;
+        if (cw < W - 2 || ch < H - 2) { const o = document.createElement('canvas'); o.width = cw; o.height = ch; o.getContext('2d').drawImage(c, l, t, cw, ch, 0, 0, cw, ch); url = o.toDataURL('image/jpeg', 0.9); }
+        box.classList.toggle('wide', cw / ch > 1.25); // vídeo: recuadro apaisado
+        box.style.backgroundImage = `url("${url}")`;
+      } catch { box.style.backgroundImage = `url("${src}")`; }
+    };
+    img.onerror = () => { box.style.backgroundImage = ''; };
+    img.src = src;
   }
   function mountMusic(before) {
     if (!window.api.mediaGet) return;
@@ -121,7 +174,7 @@
     for (const [k, ic, tt] of [['prev', 'skipPrev', 'Anterior'], ['toggle', 'pause', 'Pausa / reanudar'], ['next', 'skipNext', 'Siguiente']]) {
       const b = el('button'); b.type = 'button'; b.title = tt; b.append(iconEl(ic)); if (k === 'toggle') b.classList.add('mp-play'); b.onclick = () => window.api.mediaCmd(k); bt.append(b);
     }
-    mp.append(im, tx, bt);
+    mp.append(im, tx, bt); addTip(mp); // barra compacta: título y artista al pasar el ratón
     before.before(mp);
     try { window.api.onMediaState(paintMusic); window.api.mediaGet().then(paintMusic).catch(() => {}); } catch {}
   }

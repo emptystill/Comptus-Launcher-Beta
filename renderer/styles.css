@@ -3825,10 +3825,13 @@ body:is(.kb-soft, .kb-mid, .kb-strong) main.has-bg:not(.bg-vid) .bg-layer:not(.w
 .hero { isolation: isolate; }
 .hero-art { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; background-image: inherit; background-size: inherit; background-position: inherit; }
 .hero-art > i { position: absolute; inset: 0; background-image: inherit; background-size: cover; background-position: var(--hx, 50%) var(--hy, 0%); transform: scale(var(--hz, 1)); transform-origin: var(--hx, 50%) var(--hy, 0%); } /* encuadre elegido para el banner (punto y zoom desde ese punto); sin elegir, centrado arriba como siempre */
-body:is(.kb-soft, .kb-mid, .kb-strong) .hero-art > i { animation: kenBurns 48s ease-in-out infinite; animation-delay: -12s; }
+body:is(.kb-soft, .kb-mid, .kb-strong) .hero-art > i { animation: kenBurns 48s ease-in-out infinite; } /* empieza en su tamaño normal (antes a mitad de camino: al volver de un juego el banner saltaba) */
 /* Con un juego abierto (o la ventana oculta) el movimiento lento se QUITA, no solo se pausa: una capa animada congelada podía
    quedarse en negro cuando el juego necesita la memoria de la gráfica (Chromium descarta esas capas y no las vuelve a pintar) */
-html.app-idle .bg-layer, html.app-idle .hero-art > i { animation: none !important; will-change: auto !important; }
+html.app-idle:not(.kb-game) .bg-layer, html.app-idle:not(.kb-game) .hero-art > i { animation: none !important; will-change: auto !important; }
+/* Próxima versión: con «Mantener ese movimiento también mientras juegas» (perfil Máximo) el movimiento lento sigue con un juego
+   abierto: se libra de la pausa general (que pone la duración a 0) y de la regla de arriba. Con la ventana oculta se para igual */
+html.app-idle.kb-game .bg-layer:not(.wide), html.app-idle.kb-game .hero-art > i { animation-duration: 48s !important; }
 @media (prefers-reduced-motion: reduce) { body .bg-layer, body .hero-art > i { animation: none !important; } }
 
 /* Próxima versión: tipografía de la interfaz (Configuración > Apariencia). Fuentes libres (OFL) incluidas en renderer/fonts,
@@ -3963,3 +3966,22 @@ body.grad-soft .top-nav::after, body.grad-mid .top-nav::after, body.grad-strong 
 .sidebar.mini :is(.filter, .gitem, #openTheme):hover { background: transparent; }
 .sidebar.mini :is(.filter, .gitem, #openTheme):hover::before { opacity: 1; }
 .sidebar.mini :is(.filter, .gitem).active:hover { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 36%, transparent), color-mix(in srgb, var(--accent-2) 18%, transparent)); }
+
+/* Próxima versión: «Jugando ahora» con la barra lateral compacta: al pasar el ratón, un aviso flotante a su derecha con el
+   juego y el tiempo que llevas */
+.np-tip { position: fixed; z-index: 9999; transform: translateY(-50%); pointer-events: none; padding: 7px 11px; border-radius: 9px; max-width: 280px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel)); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45); animation: npTipIn .14s ease-out; }
+.np-tip .npt-n { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.np-tip .npt-s { font-size: 12px; color: var(--muted, #9aa1b2); white-space: nowrap; }
+@keyframes npTipIn { from { opacity: 0; transform: translate(-4px, -50%); } }
+
+/* Próxima versión: miniatura de lo que suena (Spotify, vídeos del navegador…). Comptus quita las franjas negras que traen
+   muchas miniaturas de vídeo y adapta el recuadro a su forma: cuadrado para la música, apaisado para los vídeos */
+.music-pill .mp-i { background-position: center; background-size: cover; transition: width .2s ease; }
+.music-pill .mp-i.wide { width: 58px; }
+/* Próxima versión: en la barra lateral compacta, el recuadro de lo que suena se queda solo con la miniatura, centrada y del
+   mismo ancho que los botones de abajo (antes se estrechaba y la miniatura se salía por la derecha) */
+.sidebar.mini .music-pill { width: 51px; margin-left: -6px; padding: 6px; justify-content: center; overflow: hidden; }
+.sidebar.mini .music-pill .mp-t, .sidebar.mini .music-pill .mp-b { display: none; }
+.sidebar.mini .music-pill .mp-i, .sidebar.mini .music-pill .mp-i.wide { width: 37px; height: 37px; }
