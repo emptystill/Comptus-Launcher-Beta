@@ -73,7 +73,8 @@ function index(userData) {
     let files = [];
     try { files = fs.readdirSync(folder); } catch { /* aún no existe */ }
     for (const f of files.sort()) {
-      if (!IMG.test(f)) continue;
+      // los iconos de SteamGridDB suelen ser .ico (Comptus los guarda así): antes se ignoraban y el juego se quedaba sin icono
+      if (!IMG.test(f) && !(k === 'icon' && /\.ico$/i.test(f))) continue;
       const base = path.basename(f, path.extname(f));
       const key = /^\d{3,}$/.test(base) ? 'id:' + base : Dupes.norm(base);
       if (key && !m.has(key)) m.set(key, path.join(folder, f));

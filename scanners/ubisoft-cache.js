@@ -136,7 +136,12 @@ function cachePath(env) { return path.join((env || process.env).LOCALAPPDATA || 
 function readCache(env) {
   const file = cachePath(env);
   let buf;
-  try { buf = fs.readFileSync(file); } catch { return { products: [], stats: { entries: 0, parsed: 0, skipped: 0 }, file, missing: true }; }
+  try { buf = fs.readFileSync(file); } catch {
+    // Desde noviembre de 2026 Ubisoft Connect guarda la caché cifrada en «configurations.vdat» (y borra la antigua).
+    // No se puede leer: el escáner usa entonces la última lista buena que recordó Comptus
+    if (fs.existsSync(file + '.vdat')) return { products: [], stats: { entries: 0, parsed: 0, skipped: 0 }, file: file + '.vdat', encrypted: true, error: 'Formato nuevo de Ubisoft Connect (cifrado): no se puede leer' };
+    return { products: [], stats: { entries: 0, parsed: 0, skipped: 0 }, file, missing: true };
+  }
   return { ...parseConfigurations(buf), file, bytes: buf.length };
 }
 

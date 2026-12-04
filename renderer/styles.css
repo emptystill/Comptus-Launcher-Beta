@@ -3985,3 +3985,9 @@ body.grad-soft .top-nav::after, body.grad-mid .top-nav::after, body.grad-strong 
 .sidebar.mini .music-pill { width: 51px; margin-left: -6px; padding: 6px; justify-content: center; overflow: hidden; }
 .sidebar.mini .music-pill .mp-t, .sidebar.mini .music-pill .mp-b { display: none; }
 .sidebar.mini .music-pill .mp-i, .sidebar.mini .music-pill .mp-i.wide { width: 37px; height: 37px; }
+
+/* Próxima versión: desplazamiento más fluido de la lista de juegos de la barra lateral (cientos de filas con su icono).
+   Las filas que no se ven no se dibujan ni se calculan (content-visibility); la que tiene la lupa sí, para que el icono
+   ampliado no se recorte */
+.game-list .gitem:not(.dock-row) { content-visibility: auto; contain-intrinsic-size: auto 36px; }
+.game-list { overscroll-behavior: contain; }

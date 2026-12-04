@@ -44,7 +44,8 @@ function libraryDirs(known, deps) {
   const env = deps.env || {};
   const set = new Map();
   const add = (d) => { if (d && !set.has(norm(d))) set.set(norm(d), clean(d)); };
-  const settings = deps.readText(path.join(env.LOCALAPPDATA || '', 'Ubisoft Game Launcher', 'settings.yml'));
+  const lad = path.join(env.LOCALAPPDATA || '', 'Ubisoft Game Launcher');
+  const settings = deps.readText(path.join(lad, 'settings.yaml')) || deps.readText(path.join(lad, 'settings.yml')); // las versiones nuevas usan .yaml
   const m = settings.match(/game_installation_path:\s*["']?([^"'\r\n]+?)["']?\s*$/m);
   if (m) add(m[1]);
   for (const base of [env['ProgramFiles(x86)'], env.ProgramFiles, 'C:\\Program Files (x86)']) {
@@ -113,10 +114,16 @@ async function collect(depsIn) {
   // Caché del launcher: datos de todos los juegos de la cuenta
   const cacheRes = deps.cache ? deps.cache() : readCache(deps.env);
   const excluded = [];
-  const owned = ownedGames(cacheRes.products || [], excluded, { includeStore: !!deps.includeStore });
+  let owned = ownedGames(cacheRes.products || [], excluded, { includeStore: !!deps.includeStore });
+  // Caché legible: se avisa para que Comptus la recuerde. Ilegible (cifrada o ausente): se usa la última lista recordada
+  if (owned.length && typeof deps.onOwned === 'function') { try { deps.onOwned(owned.map((p) => ({ uplayId: p.uplayId, name: p.name, cover: p.cover || null, background: p.background || null, logo: p.logo || null, icon: p.icon || null, ...(p.viaStore ? { viaStore: true } : {}) }))); } catch {} }
+  if (!owned.length && Array.isArray(deps.remembered) && deps.remembered.length) {
+    owned = deps.remembered.filter((p) => p && p.uplayId && p.name && (deps.includeStore || !p.viaStore));
+    info.fromMemory = owned.length;
+  }
   info.excluded = excluded;
   info.cache = { file: cacheRes.file || '', missing: !!cacheRes.missing, bytes: cacheRes.bytes || 0, error: cacheRes.error || '', ...(cacheRes.stats || {}) };
-  info.ownedCount = owned.length;
+  info.ownedCount = owned.length - (info.fromMemory || 0);
   const ownedById = new Map(owned.map((p) => [String(p.uplayId), p]));
   const installedIds = new Set();
   for (const g of games) {
@@ -175,6 +182,7 @@ async function diagnoseUbisoft(depsIn) {
   const c = info.cache || {};
   L.push(`Caché de Ubisoft: ${c.missing ? 'NO ENCONTRADA' : `${c.bytes || 0} bytes, ${c.entries || 0} registros, ${c.parsed || 0} leídos, ${c.skipped || 0} saltados`}${c.error ? ' · ' + c.error : ''}${c.file ? ' · ' + c.file : ''}`);
   L.push(`Juegos de tu cuenta según la caché (sin contenido extra ni de otras tiendas): ${info.ownedCount}`);
+  if (info.fromMemory) L.push(`Caché ilegible: se usa la última lista que recordó Comptus (${info.fromMemory} juegos)`);
   L.push(`Carpetas de biblioteca revisadas: ${info.dirs.join(' | ') || '(ninguna)'}`);
   if ((info.excluded || []).length) {
     L.push(`Descartados de la caché (${info.excluded.length}):`);

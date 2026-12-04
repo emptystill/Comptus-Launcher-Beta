@@ -15,6 +15,17 @@ async function scanRockstar(depsIn) {
   const games = [], seen = new Set();
   for (const [key, v] of Object.entries(reg)) {
     const leaf = key.split('\\').pop();
+    // Juego de Steam o Epic vinculado al lanzador de Rockstar (lo anota el propio lanzador): no se abre desde aquí, se une a
+    // la ficha de esa tienda (con el icono de Rockstar al lado). Comptus busca esa ficha por su carpeta (main.js)
+    const linked = v.InstallFolder ? '' : (v.InstallFolderSteam ? 'steam' : v.InstallFolderEpic ? 'epic' : '');
+    if (linked && !SKIP.test(leaf)) {
+      const ldir = C.clean(v.InstallFolderSteam || v.InstallFolderEpic);
+      if (ldir && !seen.has(C.norm(ldir))) { // sin mirar si existe: Rockstar a veces anota una subcarpeta que no existe; vale con hallar su ficha
+        seen.add(C.norm(ldir));
+        games.push({ id: `rockstar:via:${C.slug(leaf)}`, source: 'rockstar', name: NAMES[leaf.toLowerCase()] || leaf, cover: null, viaStore: true, linkStore: linked, linkDir: ldir });
+      }
+      continue;
+    }
     const dir = C.clean(v.InstallFolder || v.InstallLocation || '');
     if (!dir || SKIP.test(leaf) || !deps.exists(dir) || seen.has(C.norm(dir))) continue;
     seen.add(C.norm(dir));

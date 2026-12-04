@@ -24,7 +24,7 @@ const providers = [
   { id: 'steam',   name: 'Steam',           color: '#2a9fd6', openUri: 'steam://open/main', scan: () => scanSteam() },
   { id: 'epic',    name: 'Epic Games',      color: '#8a8f98', openUri: 'com.epicgames.launcher://store', scan: () => scanEpic() },
   { id: 'gog',     name: 'GOG',             color: '#b05fd8', openUri: 'goggalaxy://', scan: () => scanGog() },
-  { id: 'ubisoft', name: 'Ubisoft Connect', color: '#2f8cff', openUri: 'uplay://', scan: (o) => scanUbisoft(null, { includeStore: !!(o && o.ubisoftViaStore) }) },
+  { id: 'ubisoft', name: 'Ubisoft Connect', color: '#2f8cff', openUri: 'uplay://', scan: (o) => scanUbisoft(null, { includeStore: !!(o && o.ubisoftViaStore), remembered: o && o.ubisoftRemembered, onOwned: o && o.onUbisoftOwned }) },
   { id: 'ea',        name: 'EA app',          color: '#ff4747', openUri: 'origin2://', scan: () => scanEa() },
   { id: 'battlenet', name: 'Battle.net',      color: '#00aeff', openUri: 'battlenet://', scan: () => scanBattlenet() },
   { id: 'rockstar',  name: 'Rockstar',        color: '#fcaf17', scan: () => scanRockstar() },
@@ -35,7 +35,7 @@ const providers = [
 ];
 
 // Los juegos agregados a mano siempre existen
-const LOCAL_SOURCE = { id: 'local', name: 'Locales', color: '#2fb36b' };
+const LOCAL_SOURCE = { id: 'local', name: 'Locales', color: '#e8508f' }; // rosa: antes verde, casi igual que el de Xbox
 
 function sourcesInfo() {
   return [

@@ -430,8 +430,15 @@ async function toggleFav(g) {
 }
 
 // ---------- Filtrado ----------
+// Juegos de una tienda vinculados desde otra (p. ej. los de EA comprados en Steam): id de la ficha principal -> tiendas
+function viaMap() {
+  const m = new Map();
+  for (const g of state.games) if (g.viaStore && g.dupOf && !g.hidden) { if (!m.has(g.dupOf)) m.set(g.dupOf, new Set()); m.get(g.dupOf).add(g.source); }
+  return m;
+}
 function visibleGames() {
   const q = state.query.trim().toLowerCase();
+  const via = viaMap();
   let list = state.games.filter((g) => {
     if (state.filter === 'hidden') return g.hidden;
     if (g.hidden) return false;
@@ -447,7 +454,8 @@ function visibleGames() {
       default: {
         if (state.filter.startsWith('col:')) { const c = collections.find((x) => 'col:' + x.id === state.filter); return !!c && inColl(c, g); }
         const [src, st] = state.filter.split(':'); // «steam» o «steam:installed» / «steam:notinstalled»
-        if (g.source !== src) return false;
+        // en la biblioteca de una tienda también salen sus juegos vinculados desde otra, con la ficha de esa otra (EA -> Steam)
+        if (g.source !== src && !(via.get(g.id) || { has: () => false }).has(src)) return false;
         return !st || (st === 'notinstalled') === (g.installed === false);
       }
     }
@@ -681,10 +689,12 @@ function updateCounts() {
     const on = state.filter === 'hidden' && !state.detailId; hl.classList.toggle('active', on);
     hl.title = on ? 'Volver a la biblioteca' : `Ver los juegos que ocultaste (${counts.hidden})`;
   } }
+  const byId = new Map(state.games.map((x) => [x.id, x]));
   for (const g of visible) {
-    if (g.viaStore && g.dupOf) continue;
+    let inst = g.installed !== false;
+    if (g.viaStore && g.dupOf) { const p = byId.get(g.dupOf); if (!p || p.hidden) continue; inst = p.installed !== false; } // cuenta para su tienda, con el estado de la ficha principal
     counts[g.source] = (counts[g.source] || 0) + 1;
-    const k = g.source + (g.installed === false ? ':notinstalled' : ':installed');
+    const k = g.source + (inst ? ':installed' : ':notinstalled');
     counts[k] = (counts[k] || 0) + 1;
   }
   for (const c of collections) counts['col:' + c.id] = visible.filter((g) => !g.dupOf && inColl(c, g)).length;
@@ -1545,27 +1555,46 @@ let sideDock = true;
   const side = document.querySelector('.sidebar'); if (!side) return;
   const MAX = 1.5, R = 120; // tamaño máximo (x1,5) y hasta dónde llega el efecto (px desde el ratón)
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let y = null, raf = 0;
+  let y = null, raf = 0, scrolling = false, scrollT = 0;
   const clear = (r) => { r.classList.remove('dock-row'); r.style.removeProperty('--mag'); };
+  // Solo las filas cerca del ratón: los botones de arriba y abajo (pocos) y, de la lista de juegos, la fila bajo el ratón y
+  // sus vecinas. Antes se medían todas (cientos) o se buscaban con muchas consultas por fotograma
+  const near = () => {
+    const set = new Set(side.querySelectorAll('.dock-row, .filter, #openTheme'));
+    const b = side.getBoundingClientRect();
+    const hit = document.elementFromPoint(b.left + Math.min(34, b.width / 2), y);
+    const row = hit && hit.closest && hit.closest('.gitem');
+    if (row && row.parentElement) {
+      const kids = row.parentElement.children, k = Array.prototype.indexOf.call(kids, row);
+      for (let n = Math.max(0, k - 6); n <= Math.min(kids.length - 1, k + 6); n++) set.add(kids[n]);
+    }
+    return set;
+  };
   const frame = () => {
     raf = 0;
-    const on = y != null && sideDock && side.classList.contains('mini') && !reduce.matches && !document.body.classList.contains('side-resizing');
+    // mientras la lista se desplaza no hay lupa: cambiar el tamaño de las filas a cada paso de la rueda daba tirones
+    const on = y != null && !scrolling && sideDock && side.classList.contains('mini') && !reduce.matches && !document.body.classList.contains('side-resizing');
     side.classList.toggle('dock-on', on);
-    for (const r of side.querySelectorAll('.filter, .gitem, #openTheme')) {
-      if (!on) { if (r.classList.contains('dock-row')) clear(r); continue; }
+    if (!on) { for (const r of side.querySelectorAll('.dock-row')) clear(r); return; }
+    // primero se mide todo y después se cambia: mezclar las dos cosas obligaba a recalcular la lista en cada fila
+    const plan = [];
+    for (const r of near()) {
       const b = r.getBoundingClientRect(); if (!b.height) continue;
       const d = Math.abs(b.top + b.height / 2 - y);
-      const m = d >= R ? 1 : 1 + (MAX - 1) * Math.pow(Math.cos((d / R) * Math.PI / 2), 2);
+      plan.push([r, d >= R ? 1 : 1 + (MAX - 1) * Math.pow(Math.cos((d / R) * Math.PI / 2), 2)]);
+    }
+    for (const [r, m] of plan) {
       if (m > 1.005) {
         if (!r.classList.contains('dock-row')) { r.classList.add('dock-row'); const ic = r.querySelector('.gicon, .sicon, .ic, svg'); if (ic) ic.classList.add('dock-ic'); }
-        r.style.setProperty('--mag', m.toFixed(3));
+        const v = m.toFixed(3); if (r.style.getPropertyValue('--mag') !== v) r.style.setProperty('--mag', v);
       } else if (r.classList.contains('dock-row')) clear(r);
     }
   };
   const ask = () => { if (!raf) raf = requestAnimationFrame(frame); };
   side.addEventListener('mousemove', (e) => { y = e.clientY; ask(); });
   side.addEventListener('mouseleave', () => { y = null; ask(); });
-  side.addEventListener('scroll', ask, true); // la lista se desplaza: los iconos bajo el ratón son otros
+  // la lista se desplaza: se quita la lupa y vuelve al parar (con los iconos que queden bajo el ratón)
+  side.addEventListener('scroll', () => { if (!scrolling) { scrolling = true; ask(); } clearTimeout(scrollT); scrollT = setTimeout(() => { scrolling = false; ask(); }, 140); }, true);
 })();
 function setSideMini(on, save) {
   sideMini = !!on;
@@ -1976,7 +2005,7 @@ function makeIcon(g) {
   };
   const show = (url, onFail) => {
     const img = new Image();
-    img.alt = '';
+    img.alt = ''; img.decoding = 'async'; // se decodifica aparte: no frena el desplazamiento de la lista
     img.onload = () => { wrap.replaceChildren(img); wrap.style.background = 'none'; };
     img.onerror = onFail;
     img.src = url;
@@ -5342,6 +5371,24 @@ $('#epicSync').onclick = async () => {
   refreshEpicState();
 };
 $('#epicLogout').onclick = async () => { await window.api.epicLogout(); $('#epicMsg').textContent = 'Sesión cerrada. Se quitaron los juegos sin instalar de Epic.'; await load(); refreshEpicState(); };
+// ----- Cuenta de EA (inicio de sesión en el navegador y código pegado) -----
+async function refreshEaState() {
+  const s = await window.api.eaStatus();
+  const when = s.fetchedAt ? new Date(s.fetchedAt).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' }) : '';
+  $('#eaState').textContent = s.loggedIn ? `${s.total} ${s.total === 1 ? 'juego' : 'juegos'} de tu cuenta de EA${when ? ' (actualizado el ' + when + ')' : ''}.` : 'Todavía no has traído tus juegos de EA.';
+  $('#eaLogout').classList.toggle('hidden', !s.loggedIn);
+}
+$('#eaStep1').onclick = () => window.api.eaOpen('signin');
+$('#eaStep2').onclick = () => window.api.eaOpen('token');
+$('#eaCodeGo').onclick = async () => {
+  const b = $('#eaCodeGo'), m = $('#eaMsg'); b.disabled = true; m.textContent = 'Leyendo tus juegos de EA…';
+  const r = await window.api.eaLoginCode($('#eaCode').value); b.disabled = false;
+  if (r.ok) { $('#eaCode').value = ''; m.textContent = `Listo: ${r.ea.total} ${r.ea.total === 1 ? 'juego' : 'juegos'} en tu cuenta de EA (${r.ea.added} nuevos).`; await load(); }
+  else m.textContent = r.error || 'No se pudo leer tu lista de EA.';
+  refreshEaState();
+};
+$('#eaLogout').onclick = async () => { await window.api.eaLogout(); $('#eaMsg').textContent = 'Se quitaron los juegos sin instalar de EA.'; await load(); refreshEaState(); };
+refreshEaState().catch(() => {});
 // ----- Cuenta de Xbox -----
 async function refreshXboxState() {
   const s = await window.api.xboxStatus();

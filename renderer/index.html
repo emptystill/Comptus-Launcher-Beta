@@ -123,6 +123,7 @@
         <button type="button" data-tab="steam"><i data-ic="trophy"></i> Steam</button>
         <button type="button" data-tab="epic"><i data-ic="gamepad"></i> Epic Games</button>
         <button type="button" data-tab="xbox"><i data-ic="gamepad"></i> Xbox</button>
+        <button type="button" data-tab="ea"><i data-ic="gamepad"></i> EA app</button>
         <button type="button" data-tab="itch"><i data-ic="gamepad"></i> itch.io</button>
         <div class="nav-group">Datos</div>
         <button type="button" data-tab="data"><i data-ic="refresh"></i> Sincronizar y copias</button>
@@ -385,6 +386,23 @@
       <p class="hint" id="xboxMsg"></p>
       <p class="hint">Pulsa «Iniciar sesión»: se abre microsoft.com/link, escribes el código que muestra Comptus y aceptas con tu cuenta de Microsoft. Verás los juegos de PC de la app de Xbox / Microsoft Store que has jugado, aunque no estén instalados, y sus logros (los de Xbox 360 y otras consolas no se incluyen). Tu contraseña no pasa por Comptus: solo se guarda un permiso renovable, cifrado con Windows. Se actualiza solo al abrir el lanzador (cada 12 horas).</p>
       <p class="hint">Importante: usa el inicio de sesión de la app de Xbox, no uno propio de Comptus. Es lo que hacen otros programas, pero Microsoft podría cambiarlo en cualquier momento.</p>
+      </section>
+      <section class="settings-page hidden" data-page="ea">
+      <h3 class="page-h">EA app: tu biblioteca</h3>
+      <p class="hint" id="eaState">Todavía no has traído tus juegos de EA.</p>
+      <p class="hint">EA no deja iniciar sesión dentro de Comptus, así que se hace en tu navegador. Repite los pasos cuando quieras actualizar la lista: el código dura más o menos una hora, pero tus juegos se quedan guardados.</p>
+      <div class="row-btns">
+        <button type="button" id="eaStep1" class="ghost"><i data-ic="link"></i> 1. Iniciar sesión en ea.com</button>
+        <button type="button" id="eaStep2" class="ghost"><i data-ic="link"></i> 2. Abrir mi código de EA</button>
+      </div>
+      <label>3. Pega aquí todo el texto que muestra la página del paso 2<input id="eaCode" type="password" placeholder='{"access_token":"…"}' autocomplete="off" spellcheck="false" /></label>
+      <div class="row-btns">
+        <button type="button" id="eaCodeGo" class="primary"><i data-ic="refresh"></i> Traer mis juegos de EA</button>
+        <button type="button" id="eaLogout" class="ghost hidden">Quitar mis juegos de EA</button>
+      </div>
+      <p class="hint" id="eaMsg"></p>
+      <p class="hint">Verás tus juegos de EA sin instalar con el botón «Instalar», que abre la EA app. Los de EA comprados en Steam o Epic se unen a la ficha de esa tienda, con el icono de EA al lado. Los de EA Play (suscripción) y el contenido extra no se incluyen. El código solo se envía a EA y no se guarda.</p>
+      <p class="hint">Importante: EA no tiene una forma oficial de hacerlo. Comptus usa lo mismo que la EA app y otros lanzadores, y EA podría cambiarlo en cualquier momento.</p>
       </section>
       <section class="settings-page hidden" data-page="itch">
       <h3 class="page-h">itch.io: tu biblioteca</h3>

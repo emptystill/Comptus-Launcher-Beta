@@ -29,6 +29,7 @@ function migrateAchIcons() {
 const { fetchOwnedSteam, steamOwnedToGames } = require('./owned');
 const epicOwned = require('./epic-owned');
 const itchOwned = require('./itch-owned');
+const eaOwned = require('./ea-owned');
 const xboxLive = require('./xbox-live');
 const { parseVdf, getCI } = require('./scanners/vdf');
 
@@ -226,11 +227,39 @@ function withAutoImages(g) {
 }
 
 // ---------- Biblioteca ----------
+// Lista recordada de tus juegos de Ubisoft. Si aún no hay ninguna (la caché se cifró antes de que Comptus la guardara), se
+// rehace con los juegos de Ubisoft que Comptus ya conocía (su ficha guardada tiene el identificador y el nombre)
+function ubisoftRemembered(store) {
+  const saved = (store.owned.ubisoft || {}).games;
+  if (Array.isArray(saved) && saved.length) return saved;
+  const out = [];
+  for (const [id, m] of Object.entries(store.meta || {})) {
+    const n = /^ubisoft:(\d+)$/.exec(id); const name = m && m.info && m.info.title;
+    if (!n || !name) continue;
+    out.push({ uplayId: Number(n[1]), name: String(name).replace(/[™®©]/g, '').replace(/\s+/g, ' ').trim(), cover: null });
+  }
+  return out;
+}
 async function getLibrary() {
   const store = loadStore();
   // Los paquetes de tu lista de Xbox sirven para reconocer instalados los juegos antiguos sin MicrosoftGame.config (p. ej. Gears 4)
   const xboxPfns = store.owned.xboxAuth ? ((store.owned.xbox || {}).games || []).map((g) => g.pfn).filter(Boolean) : [];
-  const scanned = await scanAll(store.settings.sources || {}, { ubisoftViaStore: store.settings.ubisoftViaStore !== false, xboxPfns });
+  // Ubisoft: su caché nueva va cifrada. Comptus recuerda la última lista buena de tus juegos y la usa cuando no puede leerla
+  let ubiFresh = null;
+  const scanned = await scanAll(store.settings.sources || {}, { ubisoftViaStore: store.settings.ubisoftViaStore !== false, xboxPfns, ubisoftRemembered: ubisoftRemembered(store), onUbisoftOwned: (l) => { ubiFresh = l; } });
+  // Rockstar: los juegos de Steam/Epic vinculados a su lanzador se unen a la ficha de esa tienda, buscada por carpeta
+  for (let i = scanned.length - 1; i >= 0; i--) {
+    const g = scanned[i]; if (!g.linkDir) continue;
+    const slash = (p) => String(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const nd = slash(g.linkDir);
+    const host = scanned.find((x) => x.source === g.linkStore && x.installPath && (nd === slash(x.installPath) || nd.startsWith(slash(x.installPath) + '/')));
+    if (!host) { scanned.splice(i, 1); continue; } // sin su ficha de Steam/Epic no se muestra nada
+    g.name = host.name; g.mergeWith = host.id; g.installed = host.installed !== false;
+    delete g.linkDir; delete g.linkStore;
+  }
+  if (ubiFresh && JSON.stringify(ubiFresh) !== JSON.stringify((store.owned.ubisoft || {}).games)) {
+    try { const st = loadStore(); st.owned.ubisoft = { fetchedAt: Date.now(), games: ubiFresh }; saveStore(st); store.owned.ubisoft = st.owned.ubisoft; } catch { /* se intentará en la siguiente lectura */ }
+  }
   const local = store.local.map((g) => ({ ...g, source: 'local' }));
   // Juegos de tus cuentas que no están instalados (se sincronizan aparte; se pueden ocultar en Configuración)
   const installed = new Set(scanned.filter((g) => g.installed !== false).map((g) => g.id));
@@ -238,8 +267,26 @@ async function getLibrary() {
     ...steamOwnedToGames((store.owned.steam || {}).games, installed),
     ...(store.owned.epicAuth ? epicOwned.epicOwnedToGames((store.owned.epic || {}).games, installed) : []),
     ...(store.owned.xboxAuth ? xboxLive.xboxOwnedToGames((store.owned.xbox || {}).games, installed) : []),
+    ...(store.owned.eaAuth ? eaOwned.eaOwnedToGames((store.owned.ea || {}).games, new Set(scanned.filter((g) => g.source === 'ea' && g.installed !== false).map((g) => eaOwned.norm(g.name)))) : []),
     ...(String(store.settings.itchKey || '').trim() ? itchOwned.itchOwnedToGames((store.owned.itch || {}).games, new Set(scanned.filter((g) => g.source === 'itch' && g.installed !== false).map((g) => itchOwned.slug(g.name)))) : []),
   ];
+  // Rockstar: sus juegos de PC siempre se abren con su lanzador, aunque sean de Steam o Epic. Los que estén en tu biblioteca
+  // (instalados o no) llevan el icono de Rockstar al lado y salen en su apartado; se juegan desde Steam/Epic.
+  // Lista fija de juegos (si Rockstar saca otro para PC, se añade aquí)
+  {
+    const linked = new Set(scanned.filter((g) => g.source === 'rockstar' && g.mergeWith).map((g) => g.mergeWith));
+    const rsNorm = (s) => String(s || '').toLowerCase().replace(/[™®©]/g, '').replace(/[^a-z0-9]+/g, '');
+    const RS = [/^grandtheftautov(legacy|enhanced|premiumedition|premiumonlineedition)?$/, /^grandtheftautoiv(thecompleteedition)?$/,
+      /^grandtheftauto(iii|vicecity|sanandreas|thetrilogy)thedefinitiveedition$/, /^reddeadredemption2?$/, /^reddeadonline$/,
+      /^lanoire(thecompleteedition)?$/, /^maxpayne3(thecompleteedition)?$/, /^bullyscholarshipedition$/];
+    const names = new Set(scanned.filter((g) => g.source === 'rockstar' && g.mergeWith).map((g) => rsNorm(g.name)));
+    for (const h of [...scanned, ...notInstalled]) {
+      if ((h.source !== 'steam' && h.source !== 'epic') || linked.has(h.id) || !RS.some((r) => r.test(rsNorm(h.name)))) continue;
+      if (names.has(rsNorm(h.name))) continue; // el mismo juego en Steam y en Epic: una sola vez (ya se unen entre ellos)
+      linked.add(h.id); names.add(rsNorm(h.name));
+      scanned.push({ id: `rockstar:via:${h.id}`, source: 'rockstar', name: h.name, cover: null, viaStore: true, mergeWith: h.id, installed: h.installed !== false });
+    }
+  }
   // Los datos de la tienda de Epic (descripción, desarrollador) sirven de respaldo para la información
   const epicList = (store.owned.epic || {}).games || [];
   if (store.owned.epicAuth && epicList.length) {
@@ -2384,7 +2431,8 @@ async function syncOwned() {
     const xboxAuth = loadXboxAuth(st);
     const hasSteam = !!String(st.settings.steamKey || '').trim();
     const hasItch = !!String(st.settings.itchKey || '').trim();
-    if (!hasSteam && !epicAuth && !xboxAuth && !hasItch) {
+    const hasEa = !!st.owned.eaAuth;
+    if (!hasSteam && !epicAuth && !xboxAuth && !hasItch && !(hasEa && eaAccess)) {
       // sin nada configurado: mismo aviso de siempre
       const r = await fetchOwnedSteam({ steamId: '', key: '', getJson });
       return { ok: false, code: r.code, error: r.error };
@@ -2440,6 +2488,21 @@ async function syncOwned() {
       } else {
         if (res.code === 'expired') { dropXboxAuth(false); out.xboxExpired = true; }
         out.errors.push(`Xbox: ${res.error}`); out.code = out.code || res.code;
+      }
+    }
+    if (hasEa && eaAccess && eaAccess.expires > Date.now()) { // sin código reciente se deja la lista guardada tal cual
+      const t = await eaToken();
+      const res = t.token ? await eaOwned.fetchOwnedEa({ token: t.token, request: epicRequest }) : t;
+      if (res.games) {
+        const store = loadStore();
+        const before = new Set(((store.owned.ea || {}).games || []).map((g) => g.offerId));
+        store.owned.ea = { fetchedAt: Date.now(), games: res.games };
+        saveStore(store);
+        out.ea = { total: res.games.length, added: res.games.filter((g) => !before.has(g.offerId)).length };
+        out.ok = true;
+      } else {
+        if (res.code === 'expired') { eaAccess = null; out.eaExpired = true; }
+        out.errors.push(`EA: ${res.code === 'expired' ? 'el código caducó; pega uno nuevo en Configuración > EA app.' : res.error}`); out.code = out.code || res.code;
       }
     }
     cache = []; // se vuelve a armar la biblioteca
@@ -2511,6 +2574,38 @@ ipcMain.handle('epic:loginCode', async (_e, text) => {
 ipcMain.handle('epic:logout', () => {
   const store = loadStore();
   delete store.owned.epicAuth; delete store.owned.epic; epicAccess = null;
+  saveStore(store); cache = [];
+  sendWin('library:changed');
+  return { ok: true };
+});
+
+// ---------- Cuenta de EA (EA app) ----------
+// EA no deja iniciar sesión en ventanas dentro de otras aplicaciones, así que se hace en tu navegador: inicias sesión en
+// ea.com, abres la página del permiso y pegas aquí el texto que muestra (un permiso temporal, ~1 hora). Con él se lee la
+// lista de tus juegos, que se queda guardada; el permiso solo vive en memoria y nunca va a la interfaz
+let eaAccess = null;
+async function eaToken() {
+  if (eaAccess && eaAccess.expires > Date.now()) return { token: eaAccess.token };
+  eaAccess = null;
+  return { code: 'expired', error: 'Para actualizar tus juegos de EA, pega un código nuevo en Configuración > EA app.' };
+}
+ipcMain.handle('ea:status', () => {
+  const st = loadStore(); const l = st.owned.ea || {};
+  return { loggedIn: !!st.owned.eaAuth, total: (l.games || []).length, fetchedAt: l.fetchedAt || 0 };
+});
+ipcMain.handle('ea:open', (_e, which) => { shell.openExternal(which === 'token' ? eaOwned.TOKEN_URL : eaOwned.SIGNIN_URL); return true; });
+ipcMain.handle('ea:loginCode', async (_e, text) => {
+  const p = eaOwned.parseToken(text);
+  if (!p.token) return { ok: false, error: p.error === 'login_required' ? 'EA dice que no has iniciado sesión en ese navegador. Haz primero el paso 1 y vuelve a abrir el paso 2.' : 'No parece el texto de EA. Copia todo lo que muestra la página del paso 2 (empieza por {"access_token").' };
+  eaAccess = { token: p.token, expires: p.expires };
+  const store = loadStore(); store.owned.eaAuth = { at: Date.now() }; saveStore(store);
+  const r = await syncOwned();
+  sendWin('library:changed');
+  return { ok: !!r.ea, ea: r.ea || null, error: r.ea ? '' : (r.error || 'No se pudo leer tu lista de EA.') };
+});
+ipcMain.handle('ea:logout', () => {
+  const store = loadStore();
+  delete store.owned.eaAuth; delete store.owned.ea; eaAccess = null;
   saveStore(store); cache = [];
   sendWin('library:changed');
   return { ok: true };
