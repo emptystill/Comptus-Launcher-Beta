@@ -187,9 +187,10 @@ function refreshAnim() {
 }
 document.addEventListener('visibilitychange', refreshAnim);
 // Las animaciones CSS y las portadas animadas se congelan cuando Comptus no se ve (minimizada, en la bandeja o tapada del todo)
-// o mientras hay un juego abierto (para no quitarle gráfica). Sin el foco pero a la vista (p. ej. en otro monitor) siguen.
-function appIdle() { return document.hidden || !!(runState && runState.state === 'running'); }
-let bgMotionGame = false; // Configuración: el movimiento lento de fondos y banners sigue mientras juegas
+// o mientras hay un juego abierto (para no quitarle gráfica), salvo con «Mantener los efectos también mientras juegas».
+// Sin el foco pero a la vista (p. ej. en otro monitor) siguen.
+function appIdle() { return document.hidden || (!bgMotionGame && !!(runState && runState.state === 'running')); }
+let bgMotionGame = false; // Configuración: todos los efectos (animaciones, portadas animadas, movimiento y vídeo de fondo) siguen mientras juegas
 function syncIdle() { document.documentElement.classList.toggle('app-idle', appIdle()); document.documentElement.classList.toggle('kb-game', bgMotionGame && !document.hidden); if (animMode !== 'all') refreshAnim(); }
 addEventListener('focus', syncIdle); addEventListener('blur', syncIdle); document.addEventListener('visibilitychange', syncIdle);
 // ---------- Vista previa en movimiento y portadas con relieve ----------
@@ -4005,11 +4006,10 @@ function syncBgVideo() {
   document.querySelector('main').classList.toggle('vid-noblur', !!(bgVideo && vidNoBlur)); // el desenfoque sobre un vídeo gasta mucha gráfica
   if (!bgVideo) return;
   const onBattery = !!(battery && !battery.charging);
-  const stop = document.hidden || !!state.detailId || (runState && runState.state && runState.state !== 'stopping' && bgPauseGame)
+  const stop = document.hidden || !!state.detailId || (runState && runState.state && runState.state !== 'stopping' && !bgMotionGame)
     || (vidPauseBlur && !winFocused) || (vidPauseBattery && onBattery);
   if (stop) bgVideo.pause(); else bgVideo.play().catch(() => {});
 }
-let bgPauseGame = true;
 addEventListener('focus', () => { winFocused = true; syncBgVideo(); });
 addEventListener('blur', () => { winFocused = false; syncBgVideo(); });
 try { if (navigator.getBattery) navigator.getBattery().then((b) => { battery = b; b.addEventListener('chargingchange', syncBgVideo); syncBgVideo(); }).catch(() => {}); } catch { /* sin API de batería */ }
@@ -4125,7 +4125,7 @@ async function adaptThemeToBackground(quiet) {
   return true;
 }
 $('#uiGrad').onchange = (e) => { uiGrad = ['soft', 'mid', 'strong', 'off'].includes(e.target.value) ? e.target.value : 'mid'; applyUiGrad(); window.api.setSettings({ uiGrad }); };
-$('#bgMotionGame').onchange = (e) => { bgMotionGame = e.target.checked; window.api.setSettings({ bgMotionGame }); syncIdle(); };
+$('#bgMotionGame').onchange = (e) => { bgMotionGame = e.target.checked; window.api.setSettings({ bgMotionGame }); syncIdle(); syncBgVideo(); };
 $('#bgMotion').onchange = (e) => { bgMotion = ['soft', 'mid', 'strong', 'off'].includes(e.target.value) ? e.target.value : 'mid'; applyBgMotion(); window.api.setSettings({ bgMotion }); };
 $('#gameBg').onchange = (e) => { gameBg = e.target.checked; window.api.setSettings({ gameBg }); const g = state.games.find((x) => x.id === state.detailId); if (g) applyGameBg($('#detail'), g); };
 // Diagnóstico del fondo de colecciones: qué ve Comptus ahora mismo (para ajustar si no se aplica)
@@ -4321,7 +4321,7 @@ const FX_HINTS = {
   low: 'Sin transiciones, relieve, vista previa, lupa ni movimiento de fondos; sin degradados ni tráiler automático; portadas animadas solo al pasar el ratón y el vídeo de fondo sin desenfoque. Para equipos modestos o portátiles.',
   mid: 'Transiciones, lupa, movimiento y degradados suaves y tráiler automático; sin relieve ni vista previa; el vídeo de fondo sin desenfoque.',
   high: 'Casi todo: relieve, vista previa, movimiento y degradados intermedios, unas pocas portadas animadas a la vez y el vídeo de fondo con desenfoque.',
-  max: 'Todos los efectos al máximo: movimiento y degradados más notables (el movimiento sigue también mientras juegas), todas las portadas animadas siempre y el vídeo de fondo sin pausa al cambiar de ventana. Puede ir lento en equipos modestos.',
+  max: 'Todos los efectos al máximo: movimiento y degradados más notables (todos los efectos siguen también mientras juegas), todas las portadas animadas siempre y el vídeo de fondo sin pausa al cambiar de ventana. Puede ir lento en equipos modestos.',
   custom: 'Has cambiado algún efecto a mano. Elige un perfil para volver a ponerlos todos de una vez, o guarda tus ajustes como «Mi perfil».',
   mine: 'Tus propios ajustes, guardados con «Guardar mis ajustes como Mi perfil». Puedes probar otro perfil y volver a este cuando quieras.',
 };
