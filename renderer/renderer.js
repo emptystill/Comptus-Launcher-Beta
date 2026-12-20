@@ -2805,7 +2805,14 @@ function dupPanel(g) {
     b.onclick = () => saveCustom(g, { noMerge: null });
     p.append(b); return p;
   }
-  const members = ids.map((id) => state.games.find((x) => x.id === id)).filter(Boolean);
+  const all = ids.map((id) => state.games.find((x) => x.id === id)).filter(Boolean);
+  // una fila por tienda: Ubisoft Connect, por ejemplo, da dos números de producto al mismo juego (su versión y la de Steam).
+  // De cada tienda se queda la principal, o la instalada, o la que tiene más tiempo jugado
+  const score = (m) => (m.id === ids[0] ? 4 : 0) + (m.installed !== false && !m.viaStore ? 2 : 0) + ((m.ownPlayTime ?? m.playTime) > 0 ? 1 : 0);
+  const best = new Map();
+  for (const m of all) { const b = best.get(m.source); if (!b || score(m) > score(b)) best.set(m.source, m); }
+  const members = all.filter((m) => best.get(m.source) === m);
+  const host = all.find((m) => !m.viaStore && m.installed !== false) || all.find((m) => !m.viaStore); // la copia con la que se juega
   const panel = el('div', 'panel dup');
   panel.append(el('h3', null, 'Disponible en'), el('p', 'hint', 'Es el mismo juego en varias bibliotecas. Con la marcada se juega por defecto (botón Jugar).'));
   for (const m of members) {
@@ -2816,9 +2823,9 @@ function dupPanel(g) {
     const info = el('div', 'dup-info');
     info.append(el('strong', null, def.name), el('span', 'hint', [m.installed === false ? 'No instalado' : 'Instalado', formatPlayTime(own)].filter(Boolean).join(' · ')));
     if (m.viaStore) {
-      info.lastChild.textContent = 'Vinculado a tu cuenta de Ubisoft · se juega desde la otra tienda';
+      info.lastChild.textContent = host ? `Vinculado a ${def.name} · se juega con la copia de ${srcDef(host.source).name}` : `Vinculado a ${def.name} · se juega desde otra tienda`;
       row.append(ic, info);
-      const sep2 = el('button', 'small ghost', 'Separar'); sep2.type = 'button'; sep2.onclick = () => saveCustom(m, { noMerge: true, mergeWith: null });
+      const sep2 = el('button', 'small ghost', 'Separar'); sep2.type = 'button'; sep2.onclick = async () => { for (const x of all) if (x !== m && x.source === m.source) await window.api.setCustom(x.id, { noMerge: true, mergeWith: null }); saveCustom(m, { noMerge: true, mergeWith: null }); };
       row.append(sep2);
       if (m.id !== g.id) { const open2 = el('button', 'small ghost', 'Ver ficha'); open2.type = 'button'; open2.onclick = () => openDetail(m.id); row.append(open2); }
       panel.append(row);
@@ -2828,9 +2835,9 @@ function dupPanel(g) {
     play.onclick = () => launch(m);
     const pref = el('button', 'small ghost dup-pref' + (m.id === ids[0] ? ' on' : ''), m.id === ids[0] ? '[[check]] Por defecto' : 'Usar por defecto'); pref.type = 'button';
     pref.disabled = m.id === ids[0];
-    pref.onclick = async () => { for (const x of members) await window.api.setCustom(x.id, { prefer: x === m ? true : null }); await load(); };
+    pref.onclick = async () => { for (const x of all) await window.api.setCustom(x.id, { prefer: x === m ? true : null }); await load(); };
     const sep = el('button', 'small ghost', 'Separar'); sep.type = 'button'; sep.title = 'Mostrar esta versión como un juego aparte';
-    sep.onclick = () => saveCustom(m, { noMerge: true, mergeWith: null });
+    sep.onclick = async () => { for (const x of all) if (x !== m && x.source === m.source) await window.api.setCustom(x.id, { noMerge: true, mergeWith: null }); saveCustom(m, { noMerge: true, mergeWith: null }); }; // con sus gemelas de la misma tienda
     row.append(ic, info, play, pref, sep);
     if (m.id !== g.id) { const open = el('button', 'small ghost', 'Ver ficha'); open.type = 'button'; open.onclick = () => openDetail(m.id); row.append(open); }
     panel.append(row);

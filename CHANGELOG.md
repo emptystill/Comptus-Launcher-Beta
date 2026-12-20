@@ -1134,6 +1134,9 @@ En el estilo «Xbox 360 (panel moderno)» del modo consola, cada apartado imita 
 ## 1.84.42 · Xbox 360: resumen del juego mejor repartido
 El resumen pone en una sola fila las fichas, el tráiler/capturas y, a la derecha, la portada con los datos. Antes los datos caían bajo el tráiler y se montaban con la barra de ayuda.
 
+## 1.84.131
+- **«Disponible en» sin tiendas repetidas ni nombres equivocados.** En la ficha, los juegos vinculados desde otra tienda decían siempre «Vinculado a tu cuenta de Ubisoft», también los de Rockstar o EA. Ahora dicen la tienda correcta y con qué copia se juegan (por ejemplo «Vinculado a Rockstar · se juega con la copia de Steam»). Además, Ubisoft Connect da a veces dos números de producto al mismo juego (por ejemplo The Division 2, AC Syndicate, Watch Dogs 2 y Ghost Recon Breakpoint) y salían dos filas de Ubisoft; ahora sale una por tienda (la instalada o la que tiene tiempo jugado). «Usar por defecto» y «Separar» se aplican también a la gemela oculta de la misma tienda.
+
 ## 1.84.130
 - **Arreglo: el vídeo de fondo se quedaba congelado.** A veces, sobre todo con un juego abierto que usa mucho la gráfica, el vídeo se quedaba clavado en un fotograma aunque no estaba en pausa (esperando un fotograma que no llegaba) y no se recuperaba solo. Ahora Comptus comprueba cada 2 s que el vídeo avanza y, si se atascó, le da un salto mínimo para que siga. Visto en directo con The Division 2: con ese salto el vídeo vuelve a ir a velocidad normal.
 
