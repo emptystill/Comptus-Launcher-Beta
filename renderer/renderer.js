@@ -4010,6 +4010,15 @@ function syncBgVideo() {
     || (vidPauseBlur && !winFocused) || (vidPauseBattery && onBattery);
   if (stop) bgVideo.pause(); else bgVideo.play().catch(() => {});
 }
+// Vigilante del vídeo de fondo: a veces (sobre todo con un juego abierto que usa mucho la gráfica) el vídeo se queda «esperando»
+// en un fotograma aunque esté cargado entero y sin pausa, y no se recupera solo. Si en 2 s no avanzó, un salto mínimo lo destraba.
+// Comprobado en el PC de Mateo con The Division 2: se quedaba clavado (readyState 2) y con el salto siguió a 1 s por segundo.
+{ let lastT = -1; setInterval(() => {
+  const v = bgVideo;
+  if (!v || v.paused || v.seeking || v.ended || document.hidden || v.readyState === 0) { lastT = -1; return; }
+  if (v.currentTime === lastT) { try { v.currentTime = Math.min(v.currentTime + 0.04, Math.max(0, (v.duration || 0) - 0.05)); } catch { /* sin vídeo */ } }
+  lastT = v.currentTime;
+}, 2000); }
 addEventListener('focus', () => { winFocused = true; syncBgVideo(); });
 addEventListener('blur', () => { winFocused = false; syncBgVideo(); });
 try { if (navigator.getBattery) navigator.getBattery().then((b) => { battery = b; b.addEventListener('chargingchange', syncBgVideo); syncBgVideo(); }).catch(() => {}); } catch { /* sin API de batería */ }

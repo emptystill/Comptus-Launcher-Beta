@@ -1134,6 +1134,9 @@ En el estilo «Xbox 360 (panel moderno)» del modo consola, cada apartado imita 
 ## 1.84.42 · Xbox 360: resumen del juego mejor repartido
 El resumen pone en una sola fila las fichas, el tráiler/capturas y, a la derecha, la portada con los datos. Antes los datos caían bajo el tráiler y se montaban con la barra de ayuda.
 
+## 1.84.130
+- **Arreglo: el vídeo de fondo se quedaba congelado.** A veces, sobre todo con un juego abierto que usa mucho la gráfica, el vídeo se quedaba clavado en un fotograma aunque no estaba en pausa (esperando un fotograma que no llegaba) y no se recuperaba solo. Ahora Comptus comprueba cada 2 s que el vídeo avanza y, si se atascó, le da un salto mínimo para que siga. Visto en directo con The Division 2: con ese salto el vídeo vuelve a ir a velocidad normal.
+
 ## 1.84.129
 - **Los efectos ya no se paran mientras juegas si así lo eliges.** La casilla de Configuración > Fondo ahora se llama «Mantener los efectos también mientras juegas» y deja funcionando todo: animaciones, portadas animadas, movimiento de fondos y banners y el vídeo de fondo. Antes solo salvaba el movimiento de fondos: el resto se congelaba siempre con un juego abierto, y el vídeo de fondo se pausaba sin que ningún ajuste lo evitara. Con la casilla desmarcada (perfiles Bajo, Medio y Alto) todo se pausa al jugar, como hasta ahora. Con la ventana de Comptus minimizada o en la bandeja se pausa igual.
 
