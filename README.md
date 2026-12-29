@@ -85,7 +85,7 @@ Cada página de juego tiene un panel **Tráiler**, justo después de *Logros*, c
 - Las **capturas** de la tienda van en la misma tira de miniaturas que los vídeos (clic para verlas en grande).
 
 ### Juegos que tienes pero no están instalados (Steam)
-Con tu clave y SteamID de *Logros de Steam*, el lanzador trae toda tu biblioteca de Steam: los juegos sin instalar salen atenuados con la marca «No instalado», tienen el botón **⬇ Instalar** (abre la instalación en Steam) y un filtro propio en la barra lateral. Al instalarlos pasan solos a juegos normales. Se actualiza al abrir el lanzador (cada 12 horas) o con *Configuración → Sincronizar mis juegos de Steam*; se puede desactivar con la casilla de arriba.
+Con tu clave y SteamID de *Logros de Steam*, el lanzador trae toda tu biblioteca de Steam: los juegos sin instalar salen atenuados con la marca «No instalado», tienen el botón **⬇ Instalar** (abre la instalación en Steam) y un filtro propio en la barra lateral. Al instalarlos pasan solos a juegos normales. Se actualiza cada vez que abres Comptus, al pulsar **F5** o el botón ↻ de la biblioteca, o con *Configuración → Sincronizar mis juegos de Steam*; se puede desactivar con la casilla de arriba.
 - Se omiten herramientas, servidores dedicados, SDK y bandas sonoras; lo demás que no quieras ver, ocúltalo con clic derecho.
 - Tu perfil debe tener «Detalles del juego» en público. Los juegos de Compartir en familia no salen en esa lista.
 

@@ -70,7 +70,7 @@
       <input id="sizeQuick" type="range" min="90" max="480" step="10" title="Tamaño de las portadas (también Ctrl + rueda del ratón)" />
       <button id="onlyInstalled" class="icon-btn on" title="Solo juegos instalados (los locales siempre se ven): activado"><i data-ic="hdd"></i></button>
       <button id="selectBtn" class="icon-btn" title="Seleccionar varios juegos para añadirlos a una colección (también Ctrl + clic)"><i data-ic="checkSquare"></i></button>
-      <button id="refresh" class="icon-btn" title="Volver a escanear las bibliotecas"><i data-ic="refresh"></i></button>
+      <button id="refresh" class="icon-btn" title="Sincronizar todas las bibliotecas: tus cuentas y los juegos instalados (F5)"><i data-ic="refresh"></i></button>
     </header>
     <div id="pageTitle" class="page-title hidden"></div>
     <section id="grid" class="grid"></section>
@@ -351,7 +351,7 @@
       <label>Tu SteamID de 17 dígitos (opcional)<input id="steamId" placeholder="Se detecta solo; escríbelo si falla" autocomplete="off" spellcheck="false" inputmode="numeric" /></label>
       <label class="lib"><input type="checkbox" id="showOwned" /><span>Mostrar también los juegos que tengo pero no están instalados</span></label>
       <button type="button" id="syncOwned"><i data-ic="refresh"></i> Sincronizar mis juegos de Steam</button>
-      <p class="hint" id="syncOwnedMsg">Usa la misma clave y SteamID de arriba. Se actualiza solo al abrir el lanzador (cada 12 horas). Los juegos sin instalar tienen el botón «Instalar», que abre la instalación en Steam.</p>
+      <p class="hint" id="syncOwnedMsg">Usa la misma clave y SteamID de arriba. Se actualiza solo cada vez que abres Comptus y al pulsar F5 o el botón ↻ de la biblioteca. Los juegos sin instalar tienen el botón «Instalar», que abre la instalación en Steam.</p>
       </section>
       <section class="settings-page hidden" data-page="epic">
       <h3 class="page-h">Epic Games: tu biblioteca</h3>
@@ -361,7 +361,7 @@
         <button type="button" id="epicSync" class="hidden"><i data-ic="refresh"></i> Sincronizar</button>
         <button type="button" id="epicLogout" class="ghost hidden">Cerrar sesión</button>
       </div>
-      <p class="hint">Se abre la página oficial de Epic: tu contraseña no pasa por el lanzador, solo se guarda un permiso renovable (cifrado con Windows) para leer qué juegos tienes. Verás tus juegos sin instalar con el botón «Instalar», que abre la instalación en Epic Games Launcher. Se actualiza solo al abrir el lanzador (cada 12 horas).</p>
+      <p class="hint">Se abre la página oficial de Epic: tu contraseña no pasa por el lanzador, solo se guarda un permiso renovable (cifrado con Windows) para leer qué juegos tienes. Verás tus juegos sin instalar con el botón «Instalar», que abre la instalación en Epic Games Launcher. Se actualiza solo cada vez que abres Comptus y al pulsar F5 o el botón ↻ de la biblioteca.</p>
       <details class="epic-manual"><summary>¿La ventana no funciona? Usar mi navegador</summary>
         <p class="hint">1) Pulsa «Abrir en el navegador» e inicia sesión. 2) Epic mostrará un texto con <code>authorizationCode</code>: cópialo entero y pégalo aquí.</p>
         <button type="button" id="epicOpenBrowser" class="ghost">Abrir en el navegador</button>
@@ -384,7 +384,7 @@
         <div id="xboxCode" class="xbox-code-big"></div>
       </div>
       <p class="hint" id="xboxMsg"></p>
-      <p class="hint">Pulsa «Iniciar sesión»: se abre microsoft.com/link, escribes el código que muestra Comptus y aceptas con tu cuenta de Microsoft. Verás los juegos de PC de la app de Xbox / Microsoft Store que has jugado, aunque no estén instalados, y sus logros (los de Xbox 360 y otras consolas no se incluyen). Tu contraseña no pasa por Comptus: solo se guarda un permiso renovable, cifrado con Windows. Se actualiza solo al abrir el lanzador (cada 12 horas).</p>
+      <p class="hint">Pulsa «Iniciar sesión»: se abre microsoft.com/link, escribes el código que muestra Comptus y aceptas con tu cuenta de Microsoft. Verás los juegos de PC de la app de Xbox / Microsoft Store que has jugado, aunque no estén instalados, y sus logros (los de Xbox 360 y otras consolas no se incluyen). Tu contraseña no pasa por Comptus: solo se guarda un permiso renovable, cifrado con Windows. Se actualiza solo cada vez que abres Comptus y al pulsar F5 o el botón ↻ de la biblioteca.</p>
       <p class="hint">Importante: usa el inicio de sesión de la app de Xbox, no uno propio de Comptus. Es lo que hacen otros programas, pero Microsoft podría cambiarlo en cualquier momento.</p>
       </section>
       <section class="settings-page hidden" data-page="ea">

@@ -1134,6 +1134,10 @@ En el estilo «Xbox 360 (panel moderno)» del modo consola, cada apartado imita 
 ## 1.84.42 · Xbox 360: resumen del juego mejor repartido
 El resumen pone en una sola fila las fichas, el tráiler/capturas y, a la derecha, la portada con los datos. Antes los datos caían bajo el tráiler y se montaban con la barra de ayuda.
 
+## 1.84.132
+- **Sincronizar todas las bibliotecas con una tecla.** **F5** o el botón ↻ de la biblioteca ahora sincronizan todo de una vez: tus cuentas (Steam, Epic, Xbox, itch.io y EA si pegaste el código hace poco) y los juegos instalados de todas las tiendas. Al terminar avisa de los juegos nuevos con su nombre (por ejemplo «2 juegos nuevos: Hades, Celeste») o de que no hay ninguno. Antes F5 solo volvía a leer los instalados.
+- **Al abrir Comptus se hace la misma sincronización completa** y, si encuentra juegos nuevos (comprados o instalados mientras Comptus estaba cerrado), lo avisa. Antes tus cuentas solo se actualizaban si habían pasado más de 12 horas.
+
 ## 1.84.131
 - **«Disponible en» sin tiendas repetidas ni nombres equivocados.** En la ficha, los juegos vinculados desde otra tienda decían siempre «Vinculado a tu cuenta de Ubisoft», también los de Rockstar o EA. Ahora dicen la tienda correcta y con qué copia se juegan (por ejemplo «Vinculado a Rockstar · se juega con la copia de Steam»). Además, Ubisoft Connect da a veces dos números de producto al mismo juego (por ejemplo The Division 2, AC Syndicate, Watch Dogs 2 y Ghost Recon Breakpoint) y salían dos filas de Ubisoft; ahora sale una por tienda (la instalada o la que tiene tiempo jugado). «Usar por defecto» y «Separar» se aplican también a la gemela oculta de la misma tienda.
 

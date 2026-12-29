@@ -2295,7 +2295,6 @@ async function syncAchWatch() {
 setInterval(syncAchWatch, 5000);
 
 // ---------- Juegos que tienes pero no están instalados ----------
-const OWNED_STALE_MS = 12 * 60 * 60 * 1000;
 
 // El token de Epic se guarda cifrado con el almacén del sistema (Windows DPAPI) cuando está disponible
 // y nunca se envía a la ventana de la interfaz.
@@ -2516,17 +2515,37 @@ ipcMain.handle('owned:sync', async () => {
   if (r.ok) { sendWin('library:changed'); setTimeout(() => backgroundInfo().catch(() => {}), 500); }
   return r;
 });
-// Al abrir el lanzador, si hay datos con más de 12 horas, se actualizan sin molestar
-async function autoSyncOwned() {
-  const st = loadStore();
-  if (st.settings.showOwned === false) return;
-  const stale = (k) => Date.now() - ((st.owned[k] || {}).fetchedAt || 0) >= OWNED_STALE_MS;
-  const epicOld = st.owned.epicAuth && (st.owned.epic || {}).v !== 2; // datos guardados antes de traer las descripciones de Epic
-  if (!((st.settings.steamKey && stale('steam')) || (st.owned.epicAuth && stale('epic')) || (st.owned.xboxAuth && stale('xbox')) || (st.settings.itchKey && stale('itch')) || epicOld)) return;
-  const r = await syncOwned().catch(() => null);
-  if (r && r.ok) sendWin('library:changed');
+// Sincronizar todo de una vez (F5, botón ↻ y al abrir Comptus): tus cuentas (Steam, Epic, Xbox, itch.io, EA) y los juegos
+// instalados de todas las tiendas. Devuelve los juegos que no estaban antes, para avisar de ellos
+let syncAllRun = null;
+let bootLib = null; // la biblioteca guardada de la sesión anterior (se lee al arrancar, antes de que nada la actualice)
+function syncAll(baseline) {
+  if (syncAllRun) return syncAllRun; // si ya está en marcha, se espera a esa misma
+  syncAllRun = (async () => {
+    const prev = baseline || (cache && cache.length ? cache : (readLibCache() || []));
+    const before = new Set(prev.map((g) => g.id));
+    const st = loadStore();
+    const accounts = st.settings.showOwned !== false && (String(st.settings.steamKey || '').trim() || st.owned.epicAuth || st.owned.xboxAuth || String(st.settings.itchKey || '').trim() || (st.owned.eaAuth && eaAccess));
+    const owned = accounts ? await syncOwned().catch(() => null) : null;
+    cache = [];
+    const lib = await getLibrary();
+    libLastRefresh = Date.now(); libFresh = { t: Date.now(), lib }; writeLibCache(lib); sgdbSoon(lib);
+    if (owned && owned.ok) setTimeout(() => backgroundInfo().catch(() => {}), 500);
+    // nuevos: los que no estaban (sin contar los vinculados desde otra tienda, que se unen a una ficha que ya existía)
+    const added = before.size ? lib.filter((g) => !before.has(g.id) && !g.viaStore && !g.hidden) : [];
+    const errors = owned && owned.errors && owned.errors.length && owned.error !== 'Ya se está sincronizando.' ? owned.error : '';
+    return { ok: true, total: lib.length, added: added.map((g) => ({ id: g.id, name: g.name, installed: g.installed !== false })), errors };
+  })().finally(() => { syncAllRun = null; });
+  return syncAllRun;
 }
-
+ipcMain.handle('library:syncAll', async () => { try { return await syncAll(); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; } });
+// Al abrir Comptus: sincronización completa sin molestar; si hay juegos nuevos se avisa
+async function startupSync() {
+  const r = await syncAll(bootLib || []).catch(() => null); bootLib = null;
+  if (!r || !r.ok) return;
+  sendWin('library:changed');
+  if (r.added.length) sendWin('library:added', r.added);
+}
 // ---------- Cuenta de Epic Games ----------
 ipcMain.handle('epic:status', () => {
   const a = loadStore().owned.epicAuth;
@@ -3782,7 +3801,7 @@ function allowSteamVideo() {
 app.whenReady().then(() => { if (!gotLock) return; if (!process.argv.includes('--oculto') && !playArg(process.argv) && sysSettings().splash !== false) openSplash(); /* lo primero: que se vea cuanto antes */
   // El resto del arranque (copias, bandeja, ventana principal…) bloquea el hilo principal: se hace cuando la pantalla de inicio ya se ve (o a los 700 ms como máximo)
   let started = false;
-  const rest = () => { if (started) return; started = true; adoptInstallerMediaDir(); applyMediaRoot(); migrateAchIcons(); if (loadStore().settings.gameModePrev || loadStore().settings.gameModeIdle) gameModeOff().catch(() => {}); try { thawLeftovers(); } catch {} try { backup.autoBackup(app.getPath('userData')); } catch { /* sin copia automática */ } try { app.setAppUserModelId('com.mateo.gamelauncher'); } catch {} registerToastIdentity(); allowSteamVideo(); createTray(); try { runSync('inicio'); } catch {} createWindow(); if (storeRecovered) setTimeout(() => sendNotice('backup', { title: 'Datos recuperados', body: `Tu archivo de datos estaba dañado (posible apagón a mitad de guardar). Se recuperó la copia «${path.basename(storeRecovered)}».` }), 6000); registerHotkeys(); startFgWatch(); syncPadWatch(); startLibraryWatch(); if (sysSettings().startWithWindows) applyLoginItem(); else cleanLegacyLogin(); { const id = playArg(process.argv); if (id) setTimeout(() => launchFromShortcut(id), 300); }
-  updater.start(); setTimeout(async () => { await autoSyncOwned().catch(() => {}); syncStorePlaytime(); backgroundInfo().catch(() => {}); setTimeout(() => startDiskScan(false).catch(() => {}), 15000); startFreeNotify(); backgroundSgdb(); }, 4000); };
+  const rest = () => { if (started) return; started = true; bootLib = readLibCache(); adoptInstallerMediaDir(); applyMediaRoot(); migrateAchIcons(); if (loadStore().settings.gameModePrev || loadStore().settings.gameModeIdle) gameModeOff().catch(() => {}); try { thawLeftovers(); } catch {} try { backup.autoBackup(app.getPath('userData')); } catch { /* sin copia automática */ } try { app.setAppUserModelId('com.mateo.gamelauncher'); } catch {} registerToastIdentity(); allowSteamVideo(); createTray(); try { runSync('inicio'); } catch {} createWindow(); if (storeRecovered) setTimeout(() => sendNotice('backup', { title: 'Datos recuperados', body: `Tu archivo de datos estaba dañado (posible apagón a mitad de guardar). Se recuperó la copia «${path.basename(storeRecovered)}».` }), 6000); registerHotkeys(); startFgWatch(); syncPadWatch(); startLibraryWatch(); if (sysSettings().startWithWindows) applyLoginItem(); else cleanLegacyLogin(); { const id = playArg(process.argv); if (id) setTimeout(() => launchFromShortcut(id), 300); }
+  updater.start(); setTimeout(async () => { await startupSync().catch(() => {}); syncStorePlaytime(); backgroundInfo().catch(() => {}); setTimeout(() => startDiskScan(false).catch(() => {}), 15000); startFreeNotify(); backgroundSgdb(); }, 4000); };
   if (splash) { afterSplash = rest; setTimeout(() => { afterSplash = null; rest(); }, 700); } else rest(); });
 app.on('window-all-closed', () => app.quit());

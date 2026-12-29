@@ -96,6 +96,8 @@ contextBridge.exposeInMainWorld('api', {
   onDeploy: (cb) => ipcRenderer.on('app:deploy', (_e, on) => cb(on)),
   appReady: () => ipcRenderer.invoke('app:ready'),
   syncOwned: () => ipcRenderer.invoke('owned:sync'),
+  syncAll: () => ipcRenderer.invoke('library:syncAll'),
+  onLibraryAdded: (cb) => ipcRenderer.on('library:added', (_e, list) => cb(list)),
   epicStatus: () => ipcRenderer.invoke('epic:status'),
   epicLogin: () => ipcRenderer.invoke('epic:login'),
   epicLoginUrl: () => ipcRenderer.invoke('epic:loginUrl'),

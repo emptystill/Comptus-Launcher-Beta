@@ -5107,7 +5107,24 @@ document.addEventListener('keydown', (e) => {
 $('#sort').onchange = (e) => { state.sort = e.target.value; render(); };
 
 let refreshing = false;
-const refreshLibrary = async () => { if (refreshing) return; refreshing = true; $('#refresh').classList.add('spin'); try { await load(); toast('Biblioteca actualizada'); } finally { refreshing = false; $('#refresh').classList.remove('spin'); } };
+// Aviso de juegos nuevos encontrados al sincronizar (con sus nombres, hasta tres)
+function addedMsg(list) {
+  const n = list.length, names = list.slice(0, 3).map((g) => g.name).join(', ');
+  return `${n === 1 ? '1 juego nuevo' : n + ' juegos nuevos'}: ${names}${n > 3 ? ` y ${n - 3} más` : ''}`;
+}
+// F5 o el botón ↻: sincroniza todo (tus cuentas y los juegos instalados de todas las tiendas) y avisa de lo nuevo
+const refreshLibrary = async () => {
+  if (refreshing) return; refreshing = true; $('#refresh').classList.add('spin');
+  toast('Sincronizando todas tus bibliotecas…', 60000);
+  try {
+    const r = await window.api.syncAll();
+    await load();
+    if (!r || !r.ok) toast('No se pudo sincronizar: ' + ((r && r.error) || 'error desconocido'), 6000);
+    else toast((r.added.length ? 'Sincronizado. ' + addedMsg(r.added) : 'Sincronizado: no hay juegos nuevos') + (r.errors ? ` · ${r.errors}` : ''), r.added.length || r.errors ? 7000 : 3000);
+  } finally { refreshing = false; $('#refresh').classList.remove('spin'); }
+};
+// Al abrir Comptus también se sincroniza todo; si encontró juegos nuevos, se avisa
+if (window.api.onLibraryAdded) window.api.onLibraryAdded((list) => { if (Array.isArray(list) && list.length) toast('Encontrados al abrir Comptus: ' + addedMsg(list), 8000); });
 $('#refresh').onclick = refreshLibrary;
 document.addEventListener('keydown', (e) => { if (e.key === 'F5' && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); refreshLibrary(); } }); // F5 = actualizar biblioteca (no recarga la página)
 
